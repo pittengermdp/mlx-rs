@@ -1338,6 +1338,39 @@ mod tests {
         }
     }
 
+    #[test]
+    fn compiled_activations_reuse_their_compiled_closure() {
+        use crate::transforms::compile::COMPILED_STATES_CREATED;
+
+        let x = array!([-1.5_f32, 0.0, 2.0]);
+        let alpha = array!(0.5_f32);
+        type Call = fn(&Array, &Array) -> Result<Array>;
+        let calls: [(&str, Call); 9] = [
+            ("silu", |x, _| silu(x)),
+            ("log_sigmoid", |x, _| log_sigmoid(x)),
+            ("gelu", |x, _| gelu(x)),
+            ("gelu_approximate", |x, _| gelu_approximate(x)),
+            ("mish", |x, _| mish(x)),
+            ("relu6", |x, _| relu6(x)),
+            ("softsign", |x, _| softsign(x)),
+            ("leaky_relu", |x, a| compiled_leaky_relu(x, a)),
+            ("celu", |x, a| compiled_celu(x, a)),
+        ];
+        for (name, call) in calls {
+            // The first call on this thread and stream may create the compiled closure.
+            call(&x, &alpha).unwrap();
+            let before = COMPILED_STATES_CREATED.with(|created| created.get());
+            for _ in 0..3 {
+                call(&x, &alpha).unwrap();
+            }
+            let created = COMPILED_STATES_CREATED.with(|created| created.get()) - before;
+            assert_eq!(
+                created, 0,
+                "{name} compiled {created} new closures in 3 calls"
+            );
+        }
+    }
+
     // The following tests are ported from the swift binding:
     // mlx-swift/Tests/MLXTests/IntegrationTests.swift
     #[test]
