@@ -344,18 +344,20 @@ impl<F> CompiledState<F> {
     where
         F: FnMut(&[Array]) -> Vec<Array>,
     {
+        let fun_id = self.fun_id();
         let inner_closure = Closure::new(&mut self.f);
 
-        call_mut_inner(inner_closure, self.id, self.shapeless, args)
+        call_mut_inner(inner_closure, fun_id, self.shapeless, args)
     }
 
     fn fallible_call_mut(&mut self, args: &[impl AsRef<Array>]) -> Result<Vec<Array>, Exception>
     where
         F: FnMut(&[Array]) -> Result<Vec<Array>, Exception>,
     {
+        let fun_id = self.fun_id();
         let inner_closure = Closure::new_fallible(&mut self.f);
 
-        call_mut_inner(inner_closure, self.id, self.shapeless, args)
+        call_mut_inner(inner_closure, fun_id, self.shapeless, args)
     }
 }
 
@@ -389,6 +391,45 @@ mod tests {
         let cloned = super::CompiledState::clone(&first);
 
         assert!(cloned.id > first.id);
+    }
+
+    #[test]
+    fn compiled_closure_retraces_per_scoped_stream() {
+        use std::{cell::Cell, rc::Rc};
+
+        use crate::{ops::sin, random::normal, with_stream, Stream};
+
+        fn bits(array: &Array) -> Vec<u32> {
+            array
+                .to_vec_exact::<f32>()
+                .unwrap()
+                .into_iter()
+                .map(f32::to_bits)
+                .collect()
+        }
+
+        let traces = Rc::new(Cell::new(0_usize));
+        let counter = Rc::clone(&traces);
+        let f = move |x: &Array| -> Result<Array, Exception> {
+            counter.set(counter.get() + 1);
+            sin(x)
+        };
+        let mut compiled = compile(f, false);
+
+        // CPU and GPU `sin` differ in the last bits for many such inputs.
+        let x = normal::<f32>(&[4096], None, None, None).unwrap() * 20.0;
+        let (cpu, gpu) = (Stream::cpu(), Stream::gpu());
+
+        let on_cpu = with_stream(&cpu, || compiled(&x)).unwrap();
+        let on_gpu = with_stream(&gpu, || compiled(&x)).unwrap();
+        let on_cpu_again = with_stream(&cpu, || compiled(&x)).unwrap();
+
+        assert_eq!(traces.get(), 2);
+        let eager_cpu = with_stream(&cpu, || sin(&x)).unwrap();
+        let eager_gpu = with_stream(&gpu, || sin(&x)).unwrap();
+        assert_eq!(bits(&on_cpu), bits(&eager_cpu));
+        assert_eq!(bits(&on_gpu), bits(&eager_gpu));
+        assert_eq!(bits(&on_cpu_again), bits(&eager_cpu));
     }
 
     #[test]

@@ -521,6 +521,7 @@ impl<F> CompiledState<F> {
         F: FnMut(&mut U, &[Array]) -> Vec<Array>,
         U: Updatable,
     {
+        let fun_id = self.fun_id();
         let was_untraced = self.state_layout.is_none();
         if let Some(expected) = self.state_layout.as_deref() {
             validate_state_layout(expected, state, "call input")?;
@@ -593,7 +594,7 @@ impl<F> CompiledState<F> {
         let inner_closure = Closure::new_fallible(inner);
         let result = call_mut_with_state_inner(
             inner_closure,
-            self.id,
+            fun_id,
             self.shapeless,
             Rc::clone(&state),
             args,
@@ -610,7 +611,7 @@ impl<F> CompiledState<F> {
                     self.call_mut_with_state_attempt(&mut **state.borrow_mut(), args, false);
                 if retry.is_err() {
                     restore_state(*state.borrow_mut(), &saved_state, false)?;
-                    self.cache.erase(self.id);
+                    self.cache.erase(fun_id);
                     self.num_function_outputs = None;
                     self.state_layout = None;
                 }
@@ -649,6 +650,7 @@ impl<F> CompiledState<F> {
         F: FnMut(&mut U, &[Array]) -> Result<Vec<Array>, Exception>,
         U: Updatable,
     {
+        let fun_id = self.fun_id();
         let was_untraced = self.state_layout.is_none();
         if let Some(expected) = self.state_layout.as_deref() {
             validate_state_layout(expected, state, "call input")?;
@@ -739,7 +741,7 @@ impl<F> CompiledState<F> {
         let inner_closure = Closure::new_fallible(inner);
         let result = call_mut_with_state_inner(
             inner_closure,
-            self.id,
+            fun_id,
             self.shapeless,
             Rc::clone(&state),
             args,
@@ -759,7 +761,7 @@ impl<F> CompiledState<F> {
                 );
                 if retry.is_err() {
                     restore_state(*state.borrow_mut(), &saved_state, false)?;
-                    self.cache.erase(self.id);
+                    self.cache.erase(fun_id);
                     self.num_function_outputs = None;
                     self.state_layout = None;
                 }
