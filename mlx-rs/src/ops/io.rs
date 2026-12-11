@@ -113,11 +113,16 @@ impl Array {
     /// - array: array to save
     /// - url: URL of file to load
     pub fn save_numpy(&self, path: impl AsRef<Path>) -> Result<(), IoError> {
+        crate::error::ensure_mlx_error_handler();
+
         let path = path.as_ref();
         check_file_extension(path, "npy")?;
         let c_path = CString::new(path.to_str().ok_or(IoError::InvalidUtf8)?)?;
 
-        unsafe { mlx_sys::mlx_save(c_path.as_ptr(), self.as_ptr()) };
+        let status = unsafe { mlx_sys::mlx_save(c_path.as_ptr(), self.as_ptr()) };
+        if status != SUCCESS {
+            return Err(crate::error::exception_from_status(status, "saving a .npy file").into());
+        }
 
         Ok(())
     }
@@ -220,7 +225,7 @@ impl Array {
 
 #[cfg(test)]
 mod tests {
-    use crate::Array;
+    use crate::{error::IoError, Array};
 
     #[test]
     fn test_save_arrays() {
@@ -261,5 +266,24 @@ mod tests {
 
         let b = Array::load_numpy(&path).unwrap();
         assert!(a.all_close(&b, None, None, None).unwrap());
+    }
+
+    #[test]
+    fn save_numpy_reports_mlx_errors() {
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let path = tmp_dir.path().join("missing-dir").join("test.npy");
+
+        let a = Array::ones::<i32>(&[2, 4]).unwrap();
+        let error = a.save_numpy(&path).unwrap_err();
+
+        assert!(
+            matches!(error, IoError::Exception(_)),
+            "expected an MLX exception, got {error:?}"
+        );
+        assert!(!path.exists());
+
+        // The message was taken from the thread's error slot, so it cannot be reported
+        // again against a later operation.
+        assert!(crate::error::get_and_clear_last_mlx_error().is_none());
     }
 }
