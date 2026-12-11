@@ -254,8 +254,18 @@ struct CompiledState<F> {
 
 static NEXT_COMPILE_ID: AtomicUsize = AtomicUsize::new(1);
 
+#[cfg(test)]
+thread_local! {
+    /// How many compiled states this thread has created, for tests that check reuse.
+    pub(crate) static COMPILED_STATES_CREATED: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
 impl<F> CompiledState<F> {
     fn new(f: F, shapeless: bool) -> Self {
+        #[cfg(test)]
+        COMPILED_STATES_CREATED.with(|created| created.set(created.get() + 1));
+
         Self {
             f,
             shapeless,
