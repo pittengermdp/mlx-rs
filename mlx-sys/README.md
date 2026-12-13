@@ -260,8 +260,8 @@ link against the Python wheel too. Their names start with `mlx_sys_`.
 ## Build metadata for dependents
 
 `DEP_MLX_INCLUDE`, `DEP_MLX_DEFINES` and `DEP_MLX_VERSION` are emitted since 0.7.0.
-`DEP_MLX_COMPILE_COMMANDS`, `DEP_MLX_METAL`, `DEP_MLX_LIB_DIR` and `DEP_MLX_METALLIB` are
-unreleased additions after 0.7.0.
+`DEP_MLX_COMPILE_COMMANDS`, `DEP_MLX_METAL`, `DEP_MLX_LIB_DIR`, `DEP_MLX_METALLIB` and
+`DEP_MLX_NAX` are unreleased additions after 0.7.0.
 
 `mlx-sys` declares `links = "mlx"`. Cargo passes this metadata to build scripts of
 packages that directly depend on `mlx-sys`:
@@ -275,6 +275,7 @@ packages that directly depend on `mlx-sys`:
 | `DEP_MLX_VERSION` | the MLX version mlx-c pins, when it can be read |
 | `DEP_MLX_LIB_DIR` | with `MLX_SYS_PREBUILT` only: the prefix's `lib/`, which holds `libmlx.dylib`, `libjaccl.dylib` and `mlx.metallib` in the wheel |
 | `DEP_MLX_METALLIB` | with the `metal` feature: the absolute path of the `mlx.metallib` binaries load, the source build's or the prefix's |
+| `DEP_MLX_NAX` | `true` when the linked MLX has its NAX kernels (see below), otherwise `false` |
 
 With `MLX_SYS_PREBUILT`, `DEP_MLX_INCLUDE` holds the prefix's `include/` (and `include/metal_cpp`
 with the `metal` feature) and mlx-c, `DEP_MLX_DEFINES` is empty, since MLX is then a shared library
@@ -285,6 +286,14 @@ Dependents that compile against MLX internals must handle a missing
 exports only its public symbols; backend internals such as `copy_gpu_inplace`
 may have headers but no exported symbol. Such extensions need a fallback or
 must require a source build.
+
+MLX's build includes its NAX kernels, the matrix-unit kernels of Metal 4 GPUs, only when the
+macOS SDK and the deployment target are 26.2 or later and Metal is version 4; otherwise it
+defines `MLX_METAL_NO_NAX` for its own sources. Source builds read that from the compilation
+database; with `MLX_SYS_PREBUILT`, `mlx-sys` reads the SDK and deployment target recorded in
+`libmlx.dylib` (`LC_BUILD_VERSION`). The result is also the `mlx_sys::MLX_HAS_NAX_KERNELS`
+constant, which `mlx_rs::metal::is_nax_available` combines with the system and GPU checks MLX
+makes at run time.
 
 C++ that extends MLX, such as a custom `mlx::core::Primitive`, must compile against the same
 headers `libmlx` was built from. A dependent can use these with the `cc` crate. Passing the

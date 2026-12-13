@@ -48,6 +48,9 @@ fn status_result(status: i32, operation: &str) -> Result<()> {
     }
 }
 
+mod nax;
+pub use nax::is_nax_available;
+
 /// Returns the path used to load the default Metal library.
 pub fn metallib_path() -> Result<String> {
     install_error_handler();
