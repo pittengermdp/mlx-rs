@@ -350,6 +350,11 @@ fn build_and_link_mlx_c() {
     let dst = config.build();
 
     publish_native_sources(&dst, mlx_c_root);
+    // MLX leaves its NAX kernels out, and defines MLX_METAL_NO_NAX for its own sources, when the
+    // SDK, deployment target or Metal version is too old for them.
+    let compile_commands = fs::read_to_string(dst.join("build/compile_commands.json"))
+        .expect("Unable to read compile_commands.json");
+    publish_nax(cfg!(feature = "metal") && !compile_commands.contains("MLX_METAL_NO_NAX"));
 
     println!("cargo:rustc-link-search=native={}/build/lib", dst.display());
     // mlx's GGUF io depends on the vendored gguflib archive, which cmake leaves
@@ -427,6 +432,63 @@ fn publish_native_sources(dst: &Path, mlx_c_root: &Path) {
     if let Some(version) = pinned_mlx_version(mlx_c_root) {
         println!("cargo::metadata=version={version}");
     }
+}
+
+/// Tells mlx-sys (`cfg(mlx_nax)`, behind `MLX_HAS_NAX_KERNELS`) and dependents (`DEP_MLX_NAX`)
+/// whether the linked MLX has its NAX kernels.
+fn publish_nax(nax: bool) {
+    if nax {
+        println!("cargo::rustc-cfg=mlx_nax");
+    }
+    println!("cargo::metadata=nax={nax}");
+}
+
+/// Whether a prebuilt libmlx has MLX's NAX kernels. MLX builds them only when the macOS SDK
+/// and the deployment target are both 26.2 or later (and Metal is version 4, which that SDK
+/// has), and the library's `LC_BUILD_VERSION` records both.
+fn prebuilt_has_nax(dylib: &Path) -> bool {
+    const MACOS_26_2: u32 = (26 << 16) | (2 << 8);
+    match macho_build_version(dylib) {
+        Some((minos, sdk)) => minos >= MACOS_26_2 && sdk >= MACOS_26_2,
+        None => {
+            println!(
+                "cargo:warning=cannot read the build version of {}; assuming it has no NAX kernels",
+                dylib.display()
+            );
+            false
+        }
+    }
+}
+
+/// Reads `(minos, sdk)` from the `LC_BUILD_VERSION` command of a thin 64-bit Mach-O file.
+fn macho_build_version(path: &Path) -> Option<(u32, u32)> {
+    use std::io::Read;
+
+    const MH_MAGIC_64: u32 = 0xfeed_facf;
+    const LC_BUILD_VERSION: u32 = 0x32;
+    const HEADER_SIZE: usize = 32;
+    let mut header = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(64 * 1024)
+        .read_to_end(&mut header)
+        .ok()?;
+    let word = |offset: usize| -> Option<u32> {
+        let bytes = header.get(offset..offset.checked_add(4)?)?;
+        Some(u32::from_le_bytes(bytes.try_into().ok()?))
+    };
+    if word(0)? != MH_MAGIC_64 {
+        return None;
+    }
+    let mut offset = HEADER_SIZE;
+    for _ in 0..word(16)? {
+        let (command, size) = (word(offset)?, word(offset + 4)?);
+        if command == LC_BUILD_VERSION {
+            return Some((word(offset + 12)?, word(offset + 16)?));
+        }
+        offset = offset.checked_add(usize::try_from(size).ok()?)?;
+    }
+    None
 }
 
 fn pinned_mlx_version(mlx_c_root: &Path) -> Option<String> {
@@ -514,6 +576,7 @@ fn link_prebuilt_mlx(
     println!("cargo::metadata=version={version}");
     // Dependents must add their own rpath for the wheel's @rpath/libmlx.dylib.
     println!("cargo::metadata=lib_dir={}", lib_dir.display());
+    publish_nax(prebuilt_has_nax(&lib_dir.join("libmlx.dylib")));
     println!(
         "cargo::metadata=metallib={}",
         lib_dir.join("mlx.metallib").display()
@@ -583,6 +646,7 @@ fn prebuilt_version(cmake_dir: &Path) -> Option<String> {
 }
 
 fn main() {
+    println!("cargo::rustc-check-cfg=cfg(mlx_nax)");
     println!("cargo:rerun-if-env-changed=MLX_RS_METAL_PATH");
     println!("cargo:rerun-if-env-changed=MLX_SYS_BUILD_DIR");
     println!("cargo:rerun-if-env-changed=MLX_SYS_SHARED_METALLIB");

@@ -54,6 +54,10 @@
   profile, so builds that differ in any of these no longer overwrite each other's
   kernels; binaries built earlier keep loading the old directory (#450)
 
+- `MLX_HAS_NAX_KERNELS` and `DEP_MLX_NAX` say whether the linked MLX has its NAX kernels, read
+  from the compilation database in source builds and from `libmlx.dylib`'s build version with
+  `MLX_SYS_PREBUILT`
+
 ## 0.7.0
 
 - Update the pinned native tuple to mlx-c `a341b49` (v0.7.0); MLX stays at `0.32.2`.
