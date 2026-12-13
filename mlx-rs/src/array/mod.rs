@@ -16,6 +16,7 @@ use std::{
 
 mod buffer;
 mod element;
+mod external;
 mod operators;
 
 cfg_safetensors! {

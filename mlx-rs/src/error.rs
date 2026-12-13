@@ -125,6 +125,50 @@ pub enum AsSliceError {
     Exception(#[from] Exception),
 }
 
+/// Error from building an array over external memory with
+/// [`Array::from_external_data`](crate::Array::from_external_data) or
+/// [`Array::from_owned_bytes`](crate::Array::from_owned_bytes).
+#[derive(Debug, PartialEq, Error)]
+pub enum ExternalDataError {
+    /// A dimension of the requested shape is negative.
+    #[error("dimension {axis} of the shape is negative ({dim})")]
+    NegativeDimension {
+        /// The axis whose length is negative.
+        axis: usize,
+
+        /// The negative length.
+        dim: i32,
+    },
+
+    /// The shape has more dimensions than MLX accepts, or its byte size does not fit in `usize`.
+    #[error("the shape is too large")]
+    ShapeTooLarge,
+
+    /// The requested byte range does not fit in the owner's bytes.
+    #[error("bytes {start}..{end} do not fit in a buffer of {len} bytes")]
+    OutOfBounds {
+        /// First byte of the requested range.
+        start: usize,
+
+        /// One past the last byte of the requested range; `usize::MAX` if it overflowed.
+        end: usize,
+
+        /// Length of the owner's bytes.
+        len: usize,
+    },
+
+    /// A byte of a [`Dtype::Bool`] array is neither 0 nor 1.
+    #[error("byte {offset} of the bool data is neither 0 nor 1")]
+    InvalidBool {
+        /// Offset of the byte from the start of the array's data.
+        offset: usize,
+    },
+
+    /// MLX failed to build the array.
+    #[error(transparent)]
+    Exception(#[from] Exception),
+}
+
 /// Error with unflattening a loaded optimizer state
 #[derive(Debug, PartialEq, Error)]
 pub enum UnflattenError {
