@@ -54,6 +54,24 @@ pub enum DeviceInfoValue {
     Size(usize),
 }
 
+impl DeviceInfoValue {
+    /// The text of a [`String`](Self::String) property.
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::String(value) => Some(value),
+            Self::Size(_) => None,
+        }
+    }
+
+    /// The number of a [`Size`](Self::Size) property.
+    pub fn as_size(&self) -> Option<usize> {
+        match self {
+            Self::Size(value) => Some(*value),
+            Self::String(_) => None,
+        }
+    }
+}
+
 impl Device {
     /// Create a new [`Device`]
     pub fn new(device_type: DeviceType, index: i32) -> Device {
@@ -283,6 +301,14 @@ unsafe fn owned_string(ptr: *const c_char) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn info_values_expose_their_contents() {
+        let name = DeviceInfoValue::String("cpu".into());
+        let size = DeviceInfoValue::Size(64);
+        assert_eq!((name.as_str(), name.as_size()), (Some("cpu"), None));
+        assert_eq!((size.as_str(), size.as_size()), (None, Some(64)));
+    }
 
     #[test]
     fn availability_and_counts_match_the_build() {
