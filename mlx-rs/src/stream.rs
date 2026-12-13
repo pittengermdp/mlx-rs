@@ -258,6 +258,25 @@ impl Stream {
         Device::try_from_op(|res| unsafe { mlx_sys::mlx_stream_get_device(res, self.c_stream) })
     }
 
+    /// Blocks until all work submitted to this stream has finished.
+    ///
+    /// `eval` already waits for the arrays it evaluates; use this when work was started with
+    /// `async_eval`, or before timing or reading memory that a kernel writes as a side effect.
+    /// This is Python's `mx.synchronize(stream)`. For the stream that operations use by default, call
+    /// it on [`Stream::thread_local_or_default`].
+    pub fn synchronize(&self) -> Result<()> {
+        crate::error::ensure_mlx_error_handler();
+        // SAFETY: `self.c_stream` is a live stream handle.
+        let status = unsafe { mlx_sys::mlx_synchronize(self.c_stream) };
+        match status {
+            SUCCESS => Ok(()),
+            _ => Err(crate::error::exception_from_status(
+                status,
+                "synchronizing a stream",
+            )),
+        }
+    }
+
     /// Get the index of the stream.
     pub fn get_index(&self) -> Result<i32> {
         i32::try_from_op(|res| unsafe { mlx_sys::mlx_stream_get_index(res, self.c_stream) })
@@ -412,6 +431,25 @@ mod tests {
 #[cfg(test)]
 mod device_tests {
     use super::*;
+
+    #[test]
+    fn synchronize_waits_for_submitted_work() -> Result<()> {
+        for device in [
+            Device::cpu(),
+            #[cfg(feature = "metal")]
+            Device::gpu(),
+        ] {
+            let stream = Stream::new_with_device(&device);
+            let squared = with_stream(&stream, || {
+                crate::Array::from_slice(&[1.0f32, 2.0, 3.0], &[3]).square()
+            })?;
+            crate::transforms::async_eval([&squared])?;
+            stream.synchronize()?;
+            assert_eq!(squared.as_slice::<f32>(), &[1.0, 4.0, 9.0]);
+            Stream::thread_local_or_default().synchronize()?;
+        }
+        Ok(())
+    }
 
     #[test]
     fn stream_device_survives_stream_drop_and_respects_scopes() -> Result<()> {
