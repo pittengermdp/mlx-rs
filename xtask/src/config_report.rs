@@ -82,14 +82,9 @@ pub(crate) fn configurations(matrix: &Value) -> Result<Vec<Configuration>, Strin
                     "OFF"
                 },
             ),
-            (
-                "CMAKE_BUILD_TYPE",
-                if c.profile == "debug" {
-                    "Debug"
-                } else {
-                    "Release"
-                },
-            ),
+            // mlx-sys builds MLX as Release whatever the Rust profile, unless
+            // MLX_SYS_BUILD_TYPE overrides it, which no configuration does.
+            ("CMAKE_BUILD_TYPE", "Release"),
         ] {
             if c.native.get(key).map(String::as_str) != Some(expected) {
                 return Err(format!(

@@ -117,7 +117,7 @@ fn archive_paths(build: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 fn toolchain_paths() -> Vec<PathBuf> {
-    native_link::find_clang_rt_path()
+    native_link::find_clang_rt_path(&native_link::Compiler::usr_bin_cc())
         .map(|runtime| Path::new(&runtime).join("libclang_rt.osx.a"))
         .into_iter()
         .collect()
@@ -383,7 +383,7 @@ fn cargo_build(root: &Path, messages: &Path) -> Result<PathBuf, String> {
         .filter_map(|l| l.as_str()?.strip_prefix("static="))
         .collect();
     let mut expected: Vec<_> = native_link::libraries(&build).collect();
-    if native_link::find_clang_rt_path().is_some() {
+    if native_link::find_clang_rt_path(&native_link::Compiler::usr_bin_cc()).is_some() {
         expected.push("clang_rt.osx");
     }
     if libraries != expected {
@@ -399,7 +399,7 @@ fn cargo_build(root: &Path, messages: &Path) -> Result<PathBuf, String> {
                 .ok_or_else(|| format!("cannot resolve Cargo archive {name}"))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    if let Some(runtime) = native_link::find_clang_rt_path() {
+    if let Some(runtime) = native_link::find_clang_rt_path(&native_link::Compiler::usr_bin_cc()) {
         if archives.last() != Some(&Path::new(&runtime).join("libclang_rt.osx.a")) {
             return Err("Cargo compiler runtime differs from native canary".into());
         }

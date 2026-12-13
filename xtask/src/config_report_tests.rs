@@ -111,7 +111,7 @@ fn rejects_non_jit_cache_for_jit_report() {
 
 #[test]
 fn rejects_release_report_built_in_debug() {
-    for field in ["profile", "rust_profiles", "native"] {
+    for field in ["profile", "rust_profiles"] {
         let (configs, mut reports, identity) = fixture();
         let debug = reports
             .iter()
@@ -125,13 +125,25 @@ fn rejects_release_report_built_in_debug() {
         report[field] = debug;
         let expected = match field {
             "profile" => "command, profile, target or toolchain mismatch",
-            "rust_profiles" => "compiled Rust profile mismatch",
-            _ => "native setting mismatch: CMAKE_BUILD_TYPE",
+            _ => "compiled Rust profile mismatch",
         };
         assert!(check(&configs, &reports, &identity)
             .unwrap_err()
             .contains(expected));
     }
+}
+
+#[test]
+fn rejects_debug_native_build() {
+    let (configs, mut reports, identity) = fixture();
+    let report = reports
+        .iter_mut()
+        .find(|r| r["configuration_id"] == "macos-arm64-cpu-only")
+        .unwrap();
+    report["native"]["CMAKE_BUILD_TYPE"] = "Debug".into();
+    assert!(check(&configs, &reports, &identity)
+        .unwrap_err()
+        .contains("native setting mismatch: CMAKE_BUILD_TYPE"));
 }
 
 #[test]

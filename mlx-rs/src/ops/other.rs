@@ -309,6 +309,43 @@ pub fn kron_device(
     crate::with_stream(stream.as_ref(), || kron(a, b))
 }
 
+/// Returns arrays equal to `inputs` whose evaluation also evaluates `dependencies`.
+///
+/// Each output shares its input's buffer. Use it to order side effects, for example to make
+/// a cache update run before the arrays that read the cache, without adding the dependency
+/// to their values. This is Python's `mx.depends(inputs, dependencies)`.
+///
+/// MLX schedules the outputs on the stream of the first input's operation, or on MLX's
+/// default stream if the first input is already evaluated; a [`with_stream`](crate::with_stream)
+/// scope does not change that.
+///
+/// # Errors
+///
+/// Returns an error if `inputs` is empty.
+///
+/// ```rust
+/// use mlx_rs::{ops::depends, Array};
+///
+/// let value = Array::from_slice(&[1.0f32, 2.0], &[2]);
+/// let side_effect = value.square().unwrap();
+/// let ordered = depends(&[&value], &[&side_effect]).unwrap();
+/// assert_eq!(ordered[0].as_slice::<f32>(), &[1.0, 2.0]);
+/// ```
+pub fn depends(
+    inputs: &[impl AsRef<Array>],
+    dependencies: &[impl AsRef<Array>],
+) -> Result<Vec<Array>> {
+    if inputs.is_empty() {
+        // MLX reads the first input unconditionally.
+        return Err(Exception::custom("depends needs at least one input"));
+    }
+    let inputs = VectorArray::try_from_iter(inputs.iter())?;
+    let dependencies = VectorArray::try_from_iter(dependencies.iter())?;
+    Vec::<Array>::try_from_op(|res| unsafe {
+        mlx_sys::mlx_depends(res, inputs.as_ptr(), dependencies.as_ptr())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{
@@ -319,7 +356,33 @@ mod tests {
     };
     use pretty_assertions::assert_eq;
 
-    use super::diagonal;
+    use super::{depends, diagonal};
+
+    fn is_evaluated(array: &Array) -> bool {
+        let mut available = false;
+        // SAFETY: `array` is a live handle and `available` a valid out-parameter.
+        let status = unsafe { mlx_sys::_mlx_array_is_available(&mut available, array.as_ptr()) };
+        assert_eq!(status, 0);
+        available
+    }
+
+    #[test]
+    fn depends_evaluates_dependencies_with_the_outputs() {
+        let a = Array::from_slice(&[1.0f32, 2.0], &[2]);
+        let b = Array::from_slice(&[3i32], &[1]);
+        let dependency = a.exp().unwrap();
+        let outputs = depends(&[&a, &b], &[&dependency]).unwrap();
+
+        assert_eq!(outputs.len(), 2);
+        assert!(!is_evaluated(&dependency));
+        outputs[0].eval().unwrap();
+        assert!(is_evaluated(&dependency));
+        assert_eq!(outputs[0].as_slice::<f32>(), &[1.0, 2.0]);
+        assert_eq!(outputs[1].as_slice::<i32>(), &[3]);
+
+        let none: [&Array; 0] = [];
+        assert!(depends(&none, &[&a]).is_err());
+    }
 
     #[test]
     fn test_diagonal() {

@@ -426,6 +426,78 @@ pub trait ArrayIndex<'a> {
 
 // Implement public bindings
 impl Array {
+    /// Slice `slice_size` elements starting at positions held in an array.
+    ///
+    /// `start` is a zero- or one-dimensional integer array with one position per entry of
+    /// `axes`; axes not listed start at 0. `slice_size` gives the output's length along every
+    /// axis of `self`, listed or not. Because the positions are an array, they can come from
+    /// earlier GPU work without reading them back to the host. This is Python's
+    /// `mx.slice(a, start_indices, axes, slice_size)`.
+    ///
+    /// ```rust
+    /// use mlx_rs::Array;
+    ///
+    /// let a = Array::from_iter(0..10, &[5, 2]);
+    /// let rows = a.slice_dynamic(Array::from_slice(&[2], &[1]), &[0], &[2, 2]).unwrap();
+    /// assert_eq!(rows.as_slice::<i32>(), &[4, 5, 6, 7]);
+    /// ```
+    pub fn slice_dynamic(
+        &self,
+        start: impl AsRef<Array>,
+        axes: &[i32],
+        slice_size: &[i32],
+    ) -> Result<Array> {
+        let stream = Stream::thread_local_or_default();
+        Array::try_from_op(|res| unsafe {
+            mlx_sys::mlx_slice_dynamic(
+                res,
+                self.as_ptr(),
+                start.as_ref().as_ptr(),
+                axes.as_ptr(),
+                axes.len(),
+                slice_size.as_ptr(),
+                slice_size.len(),
+                stream.as_ref().as_ptr(),
+            )
+        })
+    }
+
+    /// Returns a copy of `self` with `update` written at positions held in an array.
+    ///
+    /// `start` is a zero- or one-dimensional integer array with one position per entry of
+    /// `axes`; axes not listed start at 0. `update` must have as many dimensions as `self`.
+    /// This is Python's `mx.slice_update(a, update, start_indices, axes)`.
+    ///
+    /// ```rust
+    /// use mlx_rs::Array;
+    ///
+    /// let a = Array::zeros::<i32>(&[4, 2]).unwrap();
+    /// let ones = Array::ones::<i32>(&[2, 2]).unwrap();
+    /// let updated = a
+    ///     .slice_update_dynamic(&ones, Array::from_slice(&[1], &[1]), &[0])
+    ///     .unwrap();
+    /// assert_eq!(updated.as_slice::<i32>(), &[0, 0, 1, 1, 1, 1, 0, 0]);
+    /// ```
+    pub fn slice_update_dynamic(
+        &self,
+        update: impl AsRef<Array>,
+        start: impl AsRef<Array>,
+        axes: &[i32],
+    ) -> Result<Array> {
+        let stream = Stream::thread_local_or_default();
+        Array::try_from_op(|res| unsafe {
+            mlx_sys::mlx_slice_update_dynamic(
+                res,
+                self.as_ptr(),
+                update.as_ref().as_ptr(),
+                start.as_ref().as_ptr(),
+                axes.as_ptr(),
+                axes.len(),
+                stream.as_ref().as_ptr(),
+            )
+        })
+    }
+
     /// Take elements along an axis.
     ///
     /// The elements are taken from `indices` along the specified axis. If the axis is not specified
@@ -1264,6 +1336,30 @@ fn expand_ellipsis_operations<'a>(
 mod tests {
     use super::*;
     use crate::{array, ops::reshape, Array};
+
+    #[test]
+    fn dynamic_slices_read_and_write_at_array_positions() {
+        let a = Array::from_iter(0..12, &[3, 4]);
+        let start = Array::from_slice(&[1, 2], &[2]);
+        let window = a.slice_dynamic(&start, &[0, 1], &[2, 2]).unwrap();
+        assert_eq!(window.shape(), &[2, 2]);
+        assert_eq!(window.as_slice::<i32>(), &[6, 7, 10, 11]);
+
+        let column = a.slice_dynamic(Array::from_int(3), &[1], &[3, 1]).unwrap();
+        assert_eq!(column.as_slice::<i32>(), &[3, 7, 11]);
+
+        let update = Array::from_slice(&[-1, -2, -3, -4], &[2, 2]);
+        let written = a.slice_update_dynamic(&update, &start, &[0, 1]).unwrap();
+        assert_eq!(
+            written.as_slice::<i32>(),
+            &[0, 1, 2, 3, 4, 5, -1, -2, 8, 9, -3, -4]
+        );
+
+        assert!(a.slice_dynamic(&start, &[0], &[2, 2]).is_err());
+        assert!(a
+            .slice_dynamic(Array::from_slice(&[1.0f32], &[1]), &[0], &[1, 4])
+            .is_err());
+    }
 
     struct StreamCheckedArray {
         array: Array,

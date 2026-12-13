@@ -152,6 +152,7 @@ use super::{Closure, Guarded, VectorArray};
 use crate::{
     error::Exception,
     utils::{StateLayoutEntry, SUCCESS},
+    Stream,
 };
 
 #[allow(clippy::module_inception)]
@@ -247,6 +248,12 @@ struct CompiledState<F> {
     f: F,
     shapeless: bool,
     id: usize,
+    /// The compile id used under each stream this state has been called on.
+    ///
+    /// MLX keys a trace on its compile id and on MLX's own default stream, which
+    /// [`crate::with_stream`] does not change, so each scoped stream gets its own id
+    /// and therefore its own trace.
+    stream_ids: Vec<(Stream, usize)>,
     cache: CompileCache,
     num_function_outputs: Option<usize>,
     state_layout: Option<StateLayout>,
@@ -254,18 +261,47 @@ struct CompiledState<F> {
 
 static NEXT_COMPILE_ID: AtomicUsize = AtomicUsize::new(1);
 
+#[cfg(test)]
+thread_local! {
+    /// How many compiled states this thread has created, for tests that check reuse.
+    pub(crate) static COMPILED_STATES_CREATED: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
 impl<F> CompiledState<F> {
     fn new(f: F, shapeless: bool) -> Self {
         // MLX keys traces on the default stream, even before the first traced op uses it.
         crate::Stream::new();
+        #[cfg(test)]
+        COMPILED_STATES_CREATED.with(|created| created.set(created.get() + 1));
+
         Self {
             f,
             shapeless,
             id: NEXT_COMPILE_ID.fetch_add(1, Ordering::Relaxed),
+            stream_ids: Vec::new(),
             cache: CompileCache::current().expect("failed to capture the MLX compile cache"),
             num_function_outputs: None,
             state_layout: None,
         }
+    }
+
+    /// The compile id for a call under the current thread's stream.
+    ///
+    /// The first stream uses `self.id`; each later stream gets a fresh id.
+    fn fun_id(&mut self) -> usize {
+        let stream = Stream::thread_local_or_default();
+        if let Some((_, id)) = self.stream_ids.iter().find(|(known, _)| *known == stream) {
+            return *id;
+        }
+
+        let id = if self.stream_ids.is_empty() {
+            self.id
+        } else {
+            NEXT_COMPILE_ID.fetch_add(1, Ordering::Relaxed)
+        };
+        self.stream_ids.push((stream, id));
+        id
     }
 }
 
@@ -278,5 +314,10 @@ impl<F: Clone> Clone for CompiledState<F> {
 impl<F> Drop for CompiledState<F> {
     fn drop(&mut self) {
         self.cache.erase(self.id);
+        for &(_, id) in &self.stream_ids {
+            if id != self.id {
+                self.cache.erase(id);
+            }
+        }
     }
 }

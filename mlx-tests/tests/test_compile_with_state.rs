@@ -326,3 +326,31 @@ fn test_compile_module_and_optimizer_with_error() {
         tolerances::STANDARD.atol,
     );
 }
+
+#[test]
+fn test_compile_with_state_retraces_per_scoped_stream() {
+    let mut model = LinearFunctionModel::new(None).unwrap();
+    let x = vec![ones::<f32>(&[10, 1]).unwrap()];
+
+    let traces = Rc::new(std::cell::Cell::new(0_usize));
+    let counter = Rc::clone(&traces);
+    let step = move |model: &mut LinearFunctionModel, x: &[Array]| -> Vec<Array> {
+        counter.set(counter.get() + 1);
+        vec![model.forward(&x[0]).unwrap()]
+    };
+    let mut compiled = compile_with_state(step, None);
+
+    let (cpu, gpu) = (mlx_rs::Stream::cpu(), mlx_rs::Stream::gpu());
+    for stream in [&cpu, &gpu, &cpu] {
+        let result = mlx_rs::with_stream(stream, || compiled(&mut model, x.as_slice())).unwrap();
+        let expected = mlx_rs::with_stream(stream, || vec![model.forward(&x[0]).unwrap()]);
+        assert_arrays_eq(
+            &result,
+            &expected,
+            tolerances::EXACT.rtol,
+            tolerances::EXACT.atol,
+        );
+    }
+
+    assert_eq!(traces.get(), 2);
+}

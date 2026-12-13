@@ -349,7 +349,7 @@
       "native": {
         "MLX_BUILD_METAL": "OFF",
         "MLX_BUILD_ACCELERATE": "ON",
-        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_BUILD_TYPE": "Release",
         "MLX_METAL_JIT": "OFF"
       },
       "allow_empty": [
@@ -393,7 +393,7 @@
       "native": {
         "MLX_BUILD_METAL": "ON",
         "MLX_BUILD_ACCELERATE": "ON",
-        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_BUILD_TYPE": "Release",
         "MLX_METAL_JIT": "OFF"
       },
       "allow_empty": [
@@ -451,7 +451,7 @@
       "native": {
         "MLX_BUILD_METAL": "ON",
         "MLX_BUILD_ACCELERATE": "ON",
-        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_BUILD_TYPE": "Release",
         "MLX_METAL_JIT": "OFF"
       },
       "allow_empty": [
@@ -551,7 +551,7 @@
       "native": {
         "MLX_BUILD_METAL": "ON",
         "MLX_BUILD_ACCELERATE": "ON",
-        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_BUILD_TYPE": "Release",
         "MLX_METAL_JIT": "ON"
       },
       "allow_empty": [

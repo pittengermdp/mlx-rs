@@ -64,6 +64,12 @@ generate_test_cases! {
 }
 
 impl Dtype {
+    /// The size of one element of this type in bytes, as Python's `Dtype.size` gives it.
+    pub fn item_size(&self) -> usize {
+        // SAFETY: `mlx_dtype_size` only reads its argument, a valid dtype.
+        unsafe { mlx_sys::mlx_dtype_size((*self).into()) }
+    }
+
     /// Returns `true` if the data type is complex.
     pub fn is_complex(&self) -> bool {
         matches!(self, Dtype::Complex64)
@@ -255,5 +261,24 @@ cfg_safetensors! {
             };
             Ok(out)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn item_sizes_match_the_element_types() {
+        assert_eq!(Dtype::Bool.item_size(), 1);
+        assert_eq!(Dtype::Uint8.item_size(), 1);
+        assert_eq!(Dtype::Float16.item_size(), 2);
+        assert_eq!(Dtype::Bfloat16.item_size(), 2);
+        assert_eq!(Dtype::Int32.item_size(), 4);
+        assert_eq!(Dtype::Float32.item_size(), 4);
+        assert_eq!(Dtype::Uint64.item_size(), 8);
+        assert_eq!(Dtype::Complex64.item_size(), 8);
+        let array = crate::Array::from_slice(&[1i16, 2], &[2]);
+        assert_eq!(array.dtype().item_size(), array.item_size());
     }
 }

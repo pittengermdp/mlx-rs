@@ -1,5 +1,38 @@
 # Changelog
 
+## Unreleased
+
+Changes on the `mtplx/0.34-fixes` branch of pittengermdp/mlx-rs, which stays on MLX 0.32.2 and
+mlx-c v0.7.0.
+
+Added
+
+- `Array::from_external_data` and `Array::from_owned_bytes` build arrays over memory the
+  caller owns, used in place when Metal wraps it. MLX may write into wrapped memory through
+  buffer donation, counts it as active memory and wires it under a wired limit; empty arrays,
+  CPU-only builds and data not aligned to its element size are copied instead.
+- `Array::buffer_info` returns an evaluated array's allocator buffer (an `MTLBuffer` with
+  Metal), byte offset, data and allocation sizes, donatability and data holders, for code
+  that encodes its own Metal work; `Array::eval_status` reports how far evaluation has got.
+- `metal::is_nax_available`, whether MLX runs its NAX kernels on this machine.
+- `Device::info`, like Python's `mx.device_info`.
+- `Device::is_available`, `DeviceType::device_count`, `metal::is_available`,
+  `metal::start_capture` and `metal::stop_capture`.
+- `Stream::synchronize` and `mlx_version`.
+- `ops::bitwise_and`, `bitwise_or` and `bitwise_xor`, and `Array::bitwise_invert`,
+  `left_shift` and `right_shift`.
+- `Array::roll`, `Array::slice_dynamic`, `Array::slice_update_dynamic` and `ops::depends`.
+- `random::permutation`, `random::permutation_arange` and `random::split_keys`, which returns
+  any number of keys; `random::split` returns two whatever `num` is, as its docs now say.
+- `Dtype::item_size`, and `DeviceInfoValue::as_str` and `as_size`.
+
+Fixed
+
+- Compiled closures retrace for each scoped stream instead of reusing the first stream's
+  trace.
+- The compiled activation helpers in `nn` reuse their compiled closure.
+- `Array::save_numpy` reports errors.
+
 ## 0.34.0
 
 This release stays on MLX 0.32.2. `Array` is no longer `Send` and `Device::set_default`
