@@ -7,9 +7,10 @@ Changes merged from the `mtplx/0.34-fixes` line of pittengermdp/mlx-rs.
 Added
 
 - `Array::from_external_data` and `Array::from_owned_bytes` build arrays over memory the
-  caller owns, used in place when Metal wraps it. MLX may write into wrapped memory through
-  buffer donation, counts it as active memory and wires it under a wired limit; empty arrays,
-  CPU-only builds and data not aligned to its element size are copied instead.
+  caller owns, used in place when Metal wraps it. MLX counts wrapped memory as active memory
+  and wires it under a wired limit, and since MLX 0.32.4 never donates it to an operation's
+  output; empty arrays, CPU-only builds and data not aligned to its element size are copied
+  instead.
 - `Array::buffer_info` returns an evaluated array's allocator buffer (an `MTLBuffer` with
   Metal), byte offset, data and allocation sizes, donatability and data holders, for code
   that encodes its own Metal work; `Array::eval_status` reports how far evaluation has got.

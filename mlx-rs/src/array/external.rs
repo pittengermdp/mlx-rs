@@ -46,11 +46,11 @@ impl Array {
     ///
     /// Since Metal wraps nearly any memory, expect all of this to apply.
     ///
-    /// - **It may write to it.** Once no other handle refers to an array, MLX may store an
+    /// - **It does not write to it.** Once no other handle refers to an array, MLX may store an
     ///   operation's output in that array's buffer instead of allocating a new one (buffer
-    ///   donation). After `let y = x.exp()?; drop(x); y.eval()?;`, `y` can live in the memory
-    ///   given to `x`. The memory must be writable even if you only mean to read it, so never
-    ///   pass a read-only memory map.
+    ///   donation). Since MLX 0.32.4, donation skips memory MLX does not own, so after
+    ///   `let y = x.exp()?; drop(x); y.eval()?;`, `y` gets a buffer of its own. MLX 0.32.2 did
+    ///   donate such memory, so the safety requirements below still ask for writable memory.
     /// - **It counts as MLX memory.** The buffer adds to [`active_memory`] and [`peak_memory`],
     ///   and counts toward the memory limit, until MLX releases it.
     /// - **It may wire it.** MLX adds the buffer to its Metal residency set. While a wired limit
@@ -85,8 +85,8 @@ impl Array {
     /// # Safety
     ///
     /// - `data` must point to at least as many bytes as the array covers, valid for reads and
-    ///   writes until `deleter` runs. Metal wraps read-only memory too, and a write to it
-    ///   through buffer donation then crashes the process.
+    ///   writes until `deleter` runs. Metal wraps read-only memory too; MLX releases before
+    ///   0.32.4 could write to it through buffer donation, which then crashed the process.
     /// - Nothing but MLX may read or write those bytes from the call until `deleter` runs.
     /// - For [`Dtype::Bool`], every byte must be 0 or 1.
     ///
@@ -553,7 +553,7 @@ mod tests {
 
     #[test]
     #[cfg(feature = "metal")]
-    fn donation_can_write_into_external_memory() {
+    fn donation_leaves_external_memory_alone() {
         let unmapped = Arc::new(AtomicUsize::new(0));
         let mut pages = AnonymousPages::new(page_size(), &unmapped);
         let len = pages.len / 4;
@@ -565,16 +565,16 @@ mod tests {
         drop(x);
         y.eval().expect("eval");
 
+        // MLX 0.32.4 donates only memory it owns, so `x`'s pages are released untouched.
         let values = y.as_slice::<f32>();
-        assert_eq!(
+        assert_ne!(
             values.as_ptr() as usize,
             address,
-            "MLX did not reuse the external buffer"
+            "MLX wrote into the external buffer"
         );
         assert!(values.iter().all(|&value| value == 1.0));
-        assert_eq!(unmapped.load(Ordering::SeqCst), 0);
+        assert_eq!(wait_for(&unmapped, 1), 1, "the owner was not dropped once");
         drop(y);
-        assert_eq!(wait_for(&unmapped, 1), 1);
     }
 
     #[test]
