@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Compile C functions from `src/extras` into `libmlxc` next to mlx-c's, starting with
+  `mlx_sys_array_buffer_info_get`, which reports where an evaluated array's data lives
+
 - Source builds write `mlx.metallib` to `metallib/` in the build's own native directory
   (`OUT_DIR`, or the `MLX_SYS_BUILD_DIR` tree) instead of the shared `~/.mlx/lib/`, so
   concurrent builds of one configuration no longer race on a file, sandboxed builds need no

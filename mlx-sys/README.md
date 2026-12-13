@@ -243,6 +243,20 @@ Cargo watches the prefix's library, version and CMake files and the wheel's
 installation metadata. If a non-wheel prefix is replaced with files whose
 timestamps are preserved, run `cargo clean -p mlx-sys` before rebuilding.
 
+## Functions beyond mlx-c
+
+`src/extras` holds C functions that `mlx-sys` adds for MLX state mlx-c v0.7.0 does not expose.
+A `CMAKE_PROJECT_mlx.data_INCLUDE` hook (`extras.cmake`) appends them to mlx-c's `mlxc` library,
+so they build with mlx-c's compiler, flags and MLX headers and land in `libmlxc` in source and
+prebuilt builds alike; bindgen reads `src/extras/mlx_sys_extras.h` with mlx-c's headers. They
+follow mlx-c's conventions (return 0 on success; on failure report through mlx-c's error handler
+and return 1) and use only MLX's inline accessors and functions `libmlx.dylib` exports, so they
+link against the Python wheel too. Their names start with `mlx_sys_`.
+
+| Function | Reports |
+|---|---|
+| `mlx_sys_array_buffer_info_get` | an array's evaluation status and, once it has memory, its allocator buffer (an `MTL::Buffer*` with Metal), byte offset, data size, allocation size, donatability and the use count of its data |
+
 ## Build metadata for dependents
 
 `DEP_MLX_INCLUDE`, `DEP_MLX_DEFINES` and `DEP_MLX_VERSION` are emitted since 0.7.0.
