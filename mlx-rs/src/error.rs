@@ -246,6 +246,18 @@ pub enum ConversionError {
     SafeTensorError(#[from] safetensors::tensor::SafeTensorError),
 }
 
+/// Error from [`Array::buffer_info`](crate::Array::buffer_info).
+#[derive(Debug, PartialEq, Error)]
+pub enum ArrayBufferError {
+    /// The array has not been evaluated, so it has no memory yet.
+    #[error("the array has not been evaluated, so it has no buffer; call `eval` first")]
+    NotEvaluated,
+
+    /// MLX failed to report the buffer.
+    #[error(transparent)]
+    Exception(#[from] Exception),
+}
+
 pub(crate) struct RawException {
     pub(crate) what: String,
 }

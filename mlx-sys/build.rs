@@ -314,6 +314,11 @@ fn build_and_link_mlx_c() {
     }
 
     config.profile(build_type());
+    // src/extras: functions mlx-sys adds next to mlx-c's own, compiled into libmlxc.
+    let extras = Path::new("extras.cmake")
+        .canonicalize()
+        .expect("Unable to locate the extras hook");
+    config.define("CMAKE_PROJECT_mlx.data_INCLUDE", extras);
 
     if let Some(prefix) = prebuilt {
         let prefix = resolve_prebuilt_prefix(Path::new(&prefix));
@@ -593,6 +598,8 @@ fn main() {
     println!("cargo:rerun-if-changed=metallib.cmake");
     println!("cargo:rerun-if-changed=src/native_link.rs");
     println!("cargo:rerun-if-changed=src/bindgen_config.rs");
+    println!("cargo:rerun-if-changed=extras.cmake");
+    println!("cargo:rerun-if-changed=src/extras");
     let mlx_c_root = PathBuf::from("src/mlx-c");
     // Both build modes compile mlx-c: its CMakeLists.txt pins MLX, and Cargo scans the
     // mlx/c directory recursively, covering the sources, private headers and added files.
@@ -617,6 +624,7 @@ fn main() {
         );
     }
     let bindings = bindgen_config::builder(&mlx_c_root, &headers)
+        .header("src/extras/mlx_sys_extras.h")
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
         .generate()
         .expect("Unable to generate bindings");
