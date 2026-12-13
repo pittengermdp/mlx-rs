@@ -8,6 +8,10 @@ use crate::{Array, Dtype, Stream};
 ///
 /// Each argument is emitted as a template parameter of the generated `[[kernel]]` function, so
 /// the kernel source can refer to it by name (for example `T`, `N` or `USE_BIAS`).
+///
+/// MLX has no floating-point template parameters. To bake a float into a kernel, pass its bits,
+/// `TemplateArg::Int(value.to_bits() as i32)` for an `f32`, and read them back in the source
+/// with `as_type<float>(SCALE)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TemplateArg {
     /// A type parameter, emitted as the matching Metal type (for example `float`).
@@ -372,6 +376,44 @@ mod tests {
             [0.5, 1.25, 2.0, 2.75, 3.5, 4.25, 5.0, 5.75]
         );
         assert_eq!(outputs[1].to_vec_exact::<i32>().unwrap(), [8; 8]);
+    }
+
+    #[test]
+    fn test_metal_kernel_float_template_args_travel_as_bits() {
+        let kernel = MetalKernel::new(
+            "scale_by_bits",
+            &["a"],
+            &["out"],
+            "uint i = thread_position_in_grid.x; out[i] = a[i] * as_type<float>(SCALE);",
+            MetalKernelOptions::default(),
+        )
+        .unwrap();
+        let a = Array::from_slice(&[1.0_f32, 2.0, 3.0, 4.0], &[4]);
+        // SAFETY: Four threads read valid inputs and write distinct f32 outputs.
+        let outputs = crate::with_device(crate::Device::gpu(), || unsafe {
+            kernel.apply(
+                &[&a],
+                &[MetalKernelOutput {
+                    shape: vec![4],
+                    dtype: Dtype::Float32,
+                }],
+                (4, 1, 1),
+                (4, 1, 1),
+                MetalKernelApplyOptions {
+                    template_args: vec![(
+                        "SCALE".into(),
+                        TemplateArg::Int(1.5f32.to_bits() as i32),
+                    )],
+                    ..Default::default()
+                },
+            )
+        })
+        .unwrap();
+
+        assert_eq!(
+            outputs[0].to_vec_exact::<f32>().unwrap(),
+            [1.5, 3.0, 4.5, 6.0]
+        );
     }
 
     #[test]

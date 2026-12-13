@@ -19,6 +19,20 @@ pub enum DeviceType {
     Gpu = mlx_sys::mlx_device_type__MLX_GPU,
 }
 
+impl DeviceType {
+    /// Returns how many devices of this type MLX can use: 0 or 1 GPU on Apple silicon, and
+    /// 1 CPU. This is Python's `mx.device_count(device_type)`.
+    pub fn device_count(self) -> Result<usize> {
+        crate::error::ensure_mlx_error_handler();
+        let mut count = 0;
+        // SAFETY: `count` is a valid out-parameter.
+        let status = unsafe { mlx_sys::mlx_device_count(&mut count, self.into()) };
+        check_status(status, "counting devices")?;
+        usize::try_from(count)
+            .map_err(|_| crate::error::Exception::custom(format!("MLX reported {count} devices")))
+    }
+}
+
 /// Representation of a Device in MLX.
 pub struct Device {
     pub(crate) c_device: mlx_sys::mlx_device,
@@ -38,6 +52,24 @@ pub enum DeviceInfoValue {
 
     /// A numeric property, such as `memory_size` in bytes.
     Size(usize),
+}
+
+impl DeviceInfoValue {
+    /// The text of a [`String`](Self::String) property.
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::String(value) => Some(value),
+            Self::Size(_) => None,
+        }
+    }
+
+    /// The number of a [`Size`](Self::Size) property.
+    pub fn as_size(&self) -> Option<usize> {
+        match self {
+            Self::Size(value) => Some(*value),
+            Self::String(_) => None,
+        }
+    }
 }
 
 impl Device {
@@ -62,6 +94,19 @@ impl Device {
     /// Create a default GPU device.
     pub fn gpu() -> Device {
         Device::new(DeviceType::Gpu, 0)
+    }
+
+    /// Returns whether MLX can run work on this device.
+    ///
+    /// A GPU device is available only when MLX was built with Metal and the machine has a
+    /// usable GPU. This is Python's `mx.is_available(device)`.
+    pub fn is_available(&self) -> Result<bool> {
+        crate::error::ensure_mlx_error_handler();
+        let mut available = false;
+        // SAFETY: `self.c_device` is live and `available` is a valid out-parameter.
+        let status = unsafe { mlx_sys::mlx_device_is_available(&mut available, self.c_device) };
+        check_status(status, "checking device availability")?;
+        Ok(available)
     }
 
     /// Get the device index
@@ -256,6 +301,26 @@ unsafe fn owned_string(ptr: *const c_char) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn info_values_expose_their_contents() {
+        let name = DeviceInfoValue::String("cpu".into());
+        let size = DeviceInfoValue::Size(64);
+        assert_eq!((name.as_str(), name.as_size()), (Some("cpu"), None));
+        assert_eq!((size.as_str(), size.as_size()), (None, Some(64)));
+    }
+
+    #[test]
+    fn availability_and_counts_match_the_build() {
+        assert!(Device::cpu().is_available().unwrap());
+        assert_eq!(DeviceType::Cpu.device_count().unwrap(), 1);
+        let gpus = DeviceType::Gpu.device_count().unwrap();
+        assert_eq!(Device::gpu().is_available().unwrap(), gpus > 0);
+        #[cfg(feature = "metal")]
+        assert_eq!(gpus, 1);
+        #[cfg(not(feature = "metal"))]
+        assert_eq!(gpus, 0);
+    }
 
     #[test]
     fn test_fmt() {

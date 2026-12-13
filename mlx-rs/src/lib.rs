@@ -337,6 +337,7 @@ pub mod random;
 mod stream;
 pub mod transforms;
 pub mod utils;
+mod version;
 
 /// Test-only assertion support shared with the workspace integration tests.
 #[doc(hidden)]
@@ -347,6 +348,7 @@ pub use device::*;
 pub use dtype::*;
 pub use options::*;
 pub use stream::*;
+pub use version::mlx_version;
 
 pub(crate) mod constants {
     /// The default length of the stack-allocated vector in `SmallVec<[T; DEFAULT_STACK_VEC_LEN]>`

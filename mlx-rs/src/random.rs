@@ -184,6 +184,9 @@ pub fn key(seed: u64) -> Result<Array> {
 }
 
 /// Split a PRNG key into two keys and return a tuple.
+///
+/// Only the first two of the `num` keys MLX makes are returned; use [`split_keys`] to get all
+/// of them.
 pub fn split(key: impl AsRef<Array>, num: i32) -> Result<(Array, Array)> {
     let stream = Stream::thread_local_or_default();
     let keys = Array::try_from_op(|res| unsafe {
@@ -191,6 +194,26 @@ pub fn split(key: impl AsRef<Array>, num: i32) -> Result<(Array, Array)> {
     })?;
 
     Ok((keys.try_index(0)?, keys.try_index(1)?))
+}
+
+/// Splits a PRNG key into `num` new keys, returned as rows of a `[num, 2]` array.
+///
+/// This is Python's `mx.random.split(key, num)`. Index a row to get one key.
+///
+/// ```rust
+/// use mlx_rs::ops::indexing::TryIndexOp;
+///
+/// let keys = mlx_rs::random::split_keys(mlx_rs::random::key(0).unwrap(), 3).unwrap();
+/// assert_eq!(keys.shape(), &[3, 2]);
+/// let third = keys.try_index(2).unwrap();
+/// let sample = mlx_rs::random::uniform::<_, f32>(0.0, 1.0, &[4], &third).unwrap();
+/// assert_eq!(sample.shape(), &[4]);
+/// ```
+pub fn split_keys(key: impl AsRef<Array>, num: i32) -> Result<Array> {
+    let stream = Stream::thread_local_or_default();
+    Array::try_from_op(|res| unsafe {
+        mlx_sys::mlx_random_split_num(res, key.as_ref().as_ptr(), num, stream.as_ref().as_ptr())
+    })
 }
 
 /// Compatibility shim for [`split`].
@@ -710,6 +733,52 @@ pub fn categorical_device<'a>(
     })
 }
 
+/// Returns `array` with its slices along `axis` in a random order.
+///
+/// This is Python's `mx.random.permutation(x, axis, key)` for an array `x`; use
+/// [`permutation_arange`] for an integer `x`.
+///
+/// ```rust
+/// let key = mlx_rs::random::key(0).unwrap();
+/// let rows = mlx_rs::Array::from_iter(0..6, &[3, 2]);
+/// let shuffled = mlx_rs::random::permutation(&rows, 0, &key).unwrap();
+/// assert_eq!(shuffled.shape(), &[3, 2]);
+/// ```
+pub fn permutation<'a>(
+    array: impl AsRef<Array>,
+    axis: i32,
+    key: impl Into<Option<&'a Array>>,
+) -> Result<Array> {
+    let stream = Stream::thread_local_or_default();
+    let key = resolve(key)?;
+    Array::try_from_op(|res| unsafe {
+        mlx_sys::mlx_random_permutation(
+            res,
+            array.as_ref().as_ptr(),
+            axis,
+            key.as_ptr(),
+            stream.as_ref().as_ptr(),
+        )
+    })
+}
+
+/// Returns the integers `0..n` in a random order.
+///
+/// This is Python's `mx.random.permutation(n, key=key)`.
+///
+/// ```rust
+/// let key = mlx_rs::random::key(0).unwrap();
+/// let order = mlx_rs::random::permutation_arange(5, &key).unwrap();
+/// assert_eq!(order.shape(), &[5]);
+/// ```
+pub fn permutation_arange<'a>(n: i32, key: impl Into<Option<&'a Array>>) -> Result<Array> {
+    let stream = Stream::thread_local_or_default();
+    let key = resolve(key)?;
+    Array::try_from_op(|res| unsafe {
+        mlx_sys::mlx_random_permutation_arange(res, n, key.as_ptr(), stream.as_ref().as_ptr())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -717,6 +786,51 @@ mod tests {
         array,
         test_utils::{assert_array_eq, assert_array_eq_with_context, tolerances},
     };
+
+    #[test]
+    fn split_keys_returns_every_key() {
+        let parent = key(3).unwrap();
+        let keys = split_keys(&parent, 5).unwrap();
+        assert_eq!(keys.shape(), &[5, 2]);
+        let (first, second) = split(&parent, 5).unwrap();
+        let rows = keys.to_vec_cast::<u32>().unwrap();
+        assert_eq!(first.to_vec_cast::<u32>().unwrap(), rows[0..2]);
+        assert_eq!(second.to_vec_cast::<u32>().unwrap(), rows[2..4]);
+        let mut distinct: Vec<&[u32]> = rows.chunks(2).collect();
+        distinct.sort_unstable();
+        distinct.dedup();
+        assert_eq!(distinct.len(), 5, "split_keys repeated a key");
+    }
+
+    #[test]
+    fn permutations_reorder_without_losing_elements() {
+        let key = key(7).unwrap();
+        let order = permutation_arange(16, &key).unwrap();
+        let mut values = order.to_vec_cast::<i64>().unwrap();
+        assert_eq!(
+            permutation_arange(16, &key)
+                .unwrap()
+                .to_vec_cast::<i64>()
+                .unwrap(),
+            values,
+            "the same key gave a different order"
+        );
+        values.sort_unstable();
+        assert_eq!(values, (0..16).collect::<Vec<i64>>());
+
+        let rows = Array::from_iter(0..32, &[16, 2]);
+        let shuffled = permutation(&rows, 0, &key).unwrap();
+        assert_eq!(shuffled.shape(), &[16, 2]);
+        let shuffled = shuffled.to_vec_cast::<i32>().unwrap();
+        let mut pairs: Vec<[i32; 2]> = shuffled.chunks(2).map(|row| [row[0], row[1]]).collect();
+        assert!(
+            pairs.iter().all(|row| row[1] == row[0] + 1),
+            "rows were split"
+        );
+        pairs.sort_unstable();
+        let expected: Vec<[i32; 2]> = (0..16).map(|row| [2 * row, 2 * row + 1]).collect();
+        assert_eq!(pairs, expected);
+    }
     use float_eq::{assert_float_eq, float_eq};
 
     #[test]

@@ -1,6 +1,7 @@
 //! Operations
 
 mod arithmetic;
+mod bitwise;
 mod conversion;
 mod convolution;
 mod cumulative;
@@ -17,6 +18,7 @@ pub mod indexing;
 pub mod windows;
 
 pub use arithmetic::*;
+pub use bitwise::*;
 pub use conversion::*;
 pub use convolution::*;
 pub use cumulative::*;
