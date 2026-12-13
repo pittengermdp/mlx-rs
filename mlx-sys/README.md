@@ -5,6 +5,45 @@ Rust bindings to the mlx-c API. Generated using bindgen.
 The crate version is independent of its native source tuple. This revision targets mlx-c
 `a341b4925024b88b2c593468f16e12f5e17315da`, whose CMake configuration pins MLX `v0.32.2`.
 
+## Environment variables
+
+Every variable below reruns the build script when it changes. Unset and empty mean the same.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `MLX_SYS_PREBUILT` | unset: build MLX from source | Absolute path to an installed MLX prefix, or to a Python virtual environment holding the `mlx` wheel ([A prebuilt MLX](#a-prebuilt-mlx)) |
+| `MLX_RS_METAL_PATH` | unset | Directory for `mlx.metallib`, used verbatim ([Metal library location](#metal-library-location)) |
+| `MLX_SYS_SHARED_METALLIB` | `0` | `1` keeps `mlx.metallib` in the shared `~/.mlx/lib/` cache instead of the build directory |
+| `MLX_SYS_BUILD_TYPE` | `Release` | CMake build type of MLX and mlx-c: `Release`, `Debug`, `RelWithDebInfo` or `MinSizeRel`, in any case ([Build type and compiler cache](#build-type-and-compiler-cache)) |
+| `MLX_SYS_CCACHE` | `0` | `1` lets MLX compile through `ccache` when it is installed |
+| `MLX_SYS_BUILD_DIR` | unset: Cargo's `OUT_DIR` | Absolute path for a CMake tree shared across Cargo target directories ([Native build directory](#native-build-directory)) |
+| `MLX_SYS_SYSTEM_SDK` | unset | `1` builds MLX with the system Xcode's SDK and compilers ([macOS SDK and deployment target](#macos-sdk-and-deployment-target)) |
+| `MACOSX_DEPLOYMENT_TARGET` | the host's macOS version | Minimum macOS for MLX and its Metal kernels |
+| `DEVELOPER_DIR` | `xcode-select`'s choice | Xcode used by `/usr/bin/cc`, and so by the default native build and its clang runtime |
+
+The switches `MLX_SYS_SHARED_METALLIB` and `MLX_SYS_CCACHE` accept `0` or `1`; any other value
+stops the build, as does an unknown `MLX_SYS_BUILD_TYPE`. `MLX_SYS_SYSTEM_SDK` is read when the
+build script is compiled, so changing it rebuilds the script. The metadata `mlx-sys` publishes
+for dependent build scripts is listed under [Build metadata for dependents](#build-metadata-for-dependents).
+
+## Build type and compiler cache
+
+Source builds compile MLX and mlx-c as `Release` by default, whatever the Cargo profile, so a
+debug-profile build of a dependent still runs optimized MLX kernels without Metal logging. Set
+`MLX_SYS_BUILD_TYPE` to build another CMake type, for example `Debug` to step into MLX:
+
+```sh
+MLX_SYS_BUILD_TYPE=Debug cargo build
+```
+
+Changing the type reconfigures the same CMake tree and rebuilds MLX. With a prebuilt MLX the
+type applies to mlx-c only.
+
+MLX's CMake turns on `ccache` whenever it finds the program, which writes outside Cargo's
+directories (`~/Library/Caches/ccache` on macOS). `mlx-sys` turns it off. Set
+`MLX_SYS_CCACHE=1` to let MLX use it, for example to share object files between Cargo target
+directories.
+
 ## macOS SDK and deployment target
 
 Set `MLX_SYS_SYSTEM_SDK=1` to build MLX with the system Xcode selected by
@@ -41,22 +80,50 @@ The SDK selection stays local to MLX; do not export the system `SDKROOT` across 
 
 ## Metal library location
 
-Metal builds place `mlx.metallib` in
-`~/.mlx/lib/<mlx-c-key>-<platform>-<deployment-target>-<profile>-<hash>/`.
-The hash covers CMake's platform, resolved deployment target, SDK path and build
-profile. CMake resolves the directory once after loading its cache and toolchain
-file, then uses it for compilation and installation. Different settings have
-separate directories.
+Source builds with Metal compile the kernels into `mlx.metallib`. By default it goes to
+`metallib/` inside this build's native directory: Cargo's `OUT_DIR`, or the
+`MLX_SYS_BUILD_DIR` tree. Builds never write outside Cargo's directories, so concurrent builds
+of the same configuration in different target directories cannot race on one file, and
+sandboxed builds need no writable home directory. The path is published to dependent build
+scripts as `DEP_MLX_METALLIB`.
 
-`<mlx-c-key>` is the first 12 characters of the pinned mlx-c commit. Packaged
-source without Git metadata uses a deterministic hash of the mlx-c headers and
-CMake configuration instead. The stable location allows binaries produced by
-`cargo install` to keep loading the library after Cargo removes its temporary
-build directory.
+MLX searches for the library in this order when Metal first initializes
+(`load_default_library` in MLX's `backend/metal/device.cpp`):
+
+1. the path set with `mlx_rs::metal::set_metallib_path`, if any;
+2. `mlx.metallib` beside the binary that contains MLX: the executable when MLX is linked
+   statically, as source builds do, or `libmlx.dylib` with a prebuilt MLX;
+3. `Resources/mlx.metallib` beside that binary, then SwiftPM bundle resources;
+4. the directory configured at build time, which MLX compiles in.
+
+The compiled-in directory is this build's `OUT_DIR`, so a binary keeps working while its target
+directory exists. Binaries that outlive it need one of these:
+
+- **Copy the library next to the binary.** An application's `build.rs` reads
+  `DEP_MLX_METALLIB` (it must depend on `mlx-sys` directly), and its packaging copies the file
+  next to the executable, or into `Contents/Resources/` of an app bundle, where step 2 or 3
+  finds it. This suits shipped applications: the library travels with the binary.
+- **`cargo install`.** Cargo builds in a temporary target directory and deletes it after
+  installing, so the compiled-in path stops existing. Install with
+  `MLX_SYS_SHARED_METALLIB=1`, or with `MLX_RS_METAL_PATH` set to a lasting directory, or copy
+  `mlx.metallib` beside the installed binary.
+- **Choose at run time.** Call `mlx_rs::metal::set_metallib_path` before the first Metal
+  operation.
+
+`MLX_SYS_SHARED_METALLIB=1` restores the shared cache in
+`~/.mlx/lib/<mlx-c-key>-<platform>-<deployment-target>-<build-type>-<hash>/`. The hash covers
+CMake's platform, resolved deployment target, SDK path and build type. CMake resolves the
+directory once after loading its cache and toolchain file, then uses it for compilation and
+installation, so different settings have separate directories. `<mlx-c-key>` is the first 12
+characters of the pinned mlx-c commit; packaged source without Git metadata uses a
+deterministic hash of the mlx-c headers and CMake configuration instead. Builds of the same
+configuration in different target directories share and rewrite one file, so they must not run
+at the same time. This was the default before; binaries built then keep loading their old
+directory.
 
 Set `MLX_RS_METAL_PATH` to use a different directory verbatim as CMake's `MLX_METAL_PATH`.
-When this override is set, the build does not read or write `HOME`, which supports sandboxed and
-Nix builds.
+It takes precedence over both other modes, and the build does not read `HOME`, which supports
+sandboxed and Nix builds.
 
 The `metal-jit` feature builds MLX with `MLX_METAL_JIT`: the metallib shrinks from about 136 MB
 to 1.5 MB at this pin, and most kernels compile from source the first time they are used.
@@ -64,22 +131,24 @@ MLX caches compiled libraries only within a process. The system Metal shader cac
 up later runs, but previously unused kernels still compile when first needed.
 Results can differ from the precompiled kernels in the last bits.
 
-JIT builds append `-jit` to `<mlx-c-key>` to keep their libraries separate.
-`MLX_RS_METAL_PATH` is used as given, without any suffix, so use separate override
-directories for different platforms, deployment targets, SDKs, profiles and JIT modes.
+JIT and non-JIT builds have separate Cargo build directories, and the shared cache appends
+`-jit` to `<mlx-c-key>`. `MLX_RS_METAL_PATH` is used as given, without any suffix, so use
+separate override directories for different platforms, deployment targets, SDKs, build types
+and JIT modes.
 
 ## Native build directory
 
 MLX's CMake tree lives in Cargo's `OUT_DIR`, so every Cargo target directory builds MLX again.
 Set `MLX_SYS_BUILD_DIR` to an absolute path to keep the tree there instead, in a subdirectory
-named after the target, the profile and the `accelerate`, `metal` and `metal-jit` features, such
-as `aarch64-apple-darwin/debug-accelerate-metal`. Builds with the same target, profile and
-features then share one tree across target directories and toolchains, and the directory can be
-saved and restored by a CI cache.
+named after the target, the MLX build type and the `accelerate`, `metal` and `metal-jit`
+features, such as `aarch64-apple-darwin/release-accelerate-metal`. Builds with the same target,
+build type and features then share one tree, and its `metallib/`, across target directories,
+Cargo profiles and toolchains, and the directory can be saved and restored by a CI cache.
 
-Builds that share a tree must not run at the same time, and must agree on `MLX_RS_METAL_PATH`:
-MLX compiles the metallib location in, so a different one rebuilds it. `cargo clean` leaves this
-directory alone; delete it by hand where this page says `cargo clean -p mlx-sys`.
+Builds that share a tree must not run at the same time, and must agree on `MLX_RS_METAL_PATH`
+and `MLX_SYS_SHARED_METALLIB`: MLX compiles the metallib location in, so a different one
+rebuilds it. `cargo clean` leaves this directory alone; delete it by hand where this page says
+`cargo clean -p mlx-sys`.
 
 ## A prebuilt MLX
 
@@ -88,6 +157,18 @@ Command Line Tools alone can build against a prebuilt MLX. Set `MLX_SYS_PREBUILT
 an absolute path to its prefix. An unset or empty value builds MLX from source.
 The prefix contains `include/`, `share/cmake/MLX/`, `lib/libmlx.dylib`,
 `lib/libjaccl.dylib` and `lib/mlx.metallib`.
+
+`MLX_SYS_PREBUILT` can also name the root of a Python virtual environment, the directory
+holding `pyvenv.cfg`. The build then uses the `mlx` package in its
+`lib/python3.*/site-packages/`, choosing the newest Python version that has one. The setting
+keeps working when the environment moves to a new Python version, which renames that
+directory, and Cargo reruns the build when `pyvenv.cfg` changes:
+
+```toml
+# .cargo/config.toml
+[env]
+MLX_SYS_PREBUILT = "/path/to/venv"
+```
 
 Use the MLX version mlx-c pins, named above. A different or unreadable version
 stops the build. The `mlx-metal` wheel is a zip archive with this prefix under
@@ -127,15 +208,36 @@ binaries are used. For distribution, install these runtime files at a stable
 location or bundle both dylibs and the metallib together with the application
 and use an application-relative rpath, such as `@executable_path/../Frameworks`.
 
-A binary package that directly depends on `mlx-sys` can instead use its metadata
-in `build.rs`. `DEP_MLX_*` reaches only immediate dependents. A library's build
-script cannot add an rpath to its consumers' binaries.
+A package can instead take the rpath from `mlx-sys`'s metadata in its own `build.rs`, which
+follows `MLX_SYS_PREBUILT` wherever it points. `DEP_MLX_*` reaches only the build scripts of
+packages that depend on `mlx-sys` directly, as a normal dependency, so add it next to `mlx-rs`
+with the same source:
+
+```toml
+[dependencies]
+mlx-sys = "0.7"
+```
 
 ```rust
-if let Ok(dir) = std::env::var("DEP_MLX_LIB_DIR") {
-    println!("cargo:rustc-link-arg=-Wl,-rpath,{dir}");
+// build.rs
+fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    if let Ok(dir) = std::env::var("DEP_MLX_LIB_DIR") {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,{dir}");
+    }
 }
 ```
+
+Cargo reruns the script when `mlx-sys`'s build reruns, so a new `MLX_SYS_PREBUILT` relinks
+with the new directory.
+
+`cargo:rustc-link-arg` applies to that package's binaries, examples, tests and benchmarks, not
+to other packages, so every package whose targets link MLX needs this script: an application
+and each library crate with tests that use MLX. In a workspace the packages can share one file
+through `build = "../mlx-rpath.rs"`, printing `cargo:rerun-if-changed=../mlx-rpath.rs`. A library's build script cannot add an rpath to its
+consumers' binaries, and Cargo does not pass link arguments to doctests, which still need
+`RUSTDOCFLAGS` or `[build] rustdocflags`. Source builds link MLX statically and publish no
+`DEP_MLX_LIB_DIR`, so the script does nothing there.
 
 Cargo watches the prefix's library, version and CMake files and the wheel's
 installation metadata. If a non-wheel prefix is replaced with files whose
@@ -144,8 +246,8 @@ timestamps are preserved, run `cargo clean -p mlx-sys` before rebuilding.
 ## Build metadata for dependents
 
 `DEP_MLX_INCLUDE`, `DEP_MLX_DEFINES` and `DEP_MLX_VERSION` are emitted since 0.7.0.
-`DEP_MLX_COMPILE_COMMANDS`, `DEP_MLX_METAL` and `DEP_MLX_LIB_DIR` are unreleased
-additions after 0.7.0.
+`DEP_MLX_COMPILE_COMMANDS`, `DEP_MLX_METAL`, `DEP_MLX_LIB_DIR` and `DEP_MLX_METALLIB` are
+unreleased additions after 0.7.0.
 
 `mlx-sys` declares `links = "mlx"`. Cargo passes this metadata to build scripts of
 packages that directly depend on `mlx-sys`:
@@ -158,6 +260,7 @@ packages that directly depend on `mlx-sys`:
 | `DEP_MLX_METAL` | `true` when the native build enables Metal, otherwise `false` |
 | `DEP_MLX_VERSION` | the MLX version mlx-c pins, when it can be read |
 | `DEP_MLX_LIB_DIR` | with `MLX_SYS_PREBUILT` only: the prefix's `lib/`, which holds `libmlx.dylib`, `libjaccl.dylib` and `mlx.metallib` in the wheel |
+| `DEP_MLX_METALLIB` | with the `metal` feature: the absolute path of the `mlx.metallib` binaries load, the source build's or the prefix's |
 
 With `MLX_SYS_PREBUILT`, `DEP_MLX_INCLUDE` holds the prefix's `include/` (and `include/metal_cpp`
 with the `metal` feature) and mlx-c, `DEP_MLX_DEFINES` is empty, since MLX is then a shared library
