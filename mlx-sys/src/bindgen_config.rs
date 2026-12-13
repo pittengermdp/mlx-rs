@@ -5,6 +5,10 @@ use std::path::{Path, PathBuf};
 
 pub const EXCLUDED_HEADERS: &[&str] = &[];
 
+/// The workspace's `rust-version`: bindgen emits the newest syntax it allows, such as the
+/// `unsafe extern` blocks edition 2024 requires. Keep the two equal.
+pub const RUST_TARGET: &str = "1.88.0";
+
 pub fn discover_headers(mlx_c_root: &Path) -> io::Result<Vec<PathBuf>> {
     let header_dir = mlx_c_root.join("mlx/c");
     let mut headers = fs::read_dir(&header_dir)?
@@ -31,7 +35,9 @@ pub fn relative_header(mlx_c_root: &Path, header: &Path) -> io::Result<String> {
 pub fn builder(mlx_c_root: &Path, headers: &[PathBuf]) -> bindgen::Builder {
     headers.iter().fold(
         bindgen::Builder::default()
-            .rust_target("1.73.0".parse().expect("rust-version"))
+            .rust_target(RUST_TARGET.parse().expect("rust-version"))
+            // The edition of the crate that includes the bindings.
+            .rust_edition(bindgen::RustEdition::Edition2021)
             .clang_arg(format!("-I{}", mlx_c_root.display()))
             // bindgen's `c_ulong` sizes trip rustc's
             // suspicious_runtime_symbol_definitions lint (Rust 1.99+).

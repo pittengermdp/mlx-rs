@@ -2,9 +2,42 @@
 
 ## Unreleased
 
+- Source builds write `mlx.metallib` to `metallib/` in the build's own native directory
+  (`OUT_DIR`, or the `MLX_SYS_BUILD_DIR` tree) instead of the shared `~/.mlx/lib/`, so
+  concurrent builds of one configuration no longer race on a file, sandboxed builds need no
+  writable home, and binaries no longer compile in a path under `~/.mlx`. `MLX_SYS_SHARED_METALLIB=1`
+  restores the shared cache, `MLX_RS_METAL_PATH` still overrides both, and binaries that
+  outlive their target directory (`cargo install`, shipped apps) need one of the options in the
+  README. The file's path is published as `DEP_MLX_METALLIB`, for source and prebuilt builds
+
+- Build MLX and mlx-c as `Release` regardless of the Cargo profile; dev-profile source builds
+  used to compile MLX as `Debug`, with Metal kernel logging. `MLX_SYS_BUILD_TYPE` selects
+  `Debug`, `RelWithDebInfo` or `MinSizeRel` instead, and names the `MLX_SYS_BUILD_DIR` subtree
+
+- Turn MLX's `ccache` use off (`MLX_USE_CCACHE=OFF`), which wrote outside Cargo's directories
+  whenever `ccache` was installed; `MLX_SYS_CCACHE=1` turns it back on
+
+- Rerun the native build when mlx-c's `CMakeLists.txt` (the MLX pin) or anything under
+  `mlx/c/` changes, including its `.cpp` sources and private headers, in source and prebuilt
+  builds; source builds used to track only the public headers
+
+- Link the clang runtime of the compiler that built MLX, found through its
+  `-print-resource-dir` or else the newest `lib/clang/<version>` of the toolchain, honouring
+  `DEVELOPER_DIR`; the directory used to depend on `read_dir` order
+
+- `MLX_SYS_PREBUILT` accepts a Python virtual environment's root and uses the `mlx` package in
+  its newest `lib/python3.*/site-packages/`, so the setting survives a Python upgrade
+
+- Generate the bindings for Rust 1.88, the workspace MSRV, instead of 1.73: `extern` blocks
+  become `unsafe extern`, as edition 2024 requires, and the layout tests become compile-time
+  assertions. Function and type declarations are unchanged
+
 - Build against an installed MLX with `MLX_SYS_PREBUILT`, set to its prefix: mlx-c is built
   against that MLX and linked to its `libmlx.dylib`, so a machine without Xcode's Metal compiler
   can build. The prefix's `lib/` is published as `DEP_MLX_LIB_DIR`, for dependents' rpath
+
+- `MLX_SYS_BUILD_DIR` keeps MLX's CMake tree outside Cargo's `OUT_DIR`, so separate target
+  directories and CI caches can share one native build
 
 - Publish the native compilation database and Metal feature state as
   `DEP_MLX_COMPILE_COMMANDS` and `DEP_MLX_METAL`, so dependent build scripts can

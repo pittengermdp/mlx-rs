@@ -117,7 +117,7 @@ fn archive_paths(build: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 fn toolchain_paths() -> Vec<PathBuf> {
-    native_link::find_clang_rt_path()
+    native_link::find_clang_rt_path(&native_link::Compiler::usr_bin_cc())
         .map(|runtime| Path::new(&runtime).join("libclang_rt.osx.a"))
         .into_iter()
         .collect()
@@ -355,7 +355,6 @@ fn cargo_build(root: &Path, messages: &Path) -> Result<PathBuf, String> {
         return Err("expected exactly one mlx-sys build-script artifact".into());
     }
     let record = builds[0];
-    let build = Path::new(record["out_dir"].as_str().ok_or("missing Cargo out_dir")?).join("build");
     let search: Vec<_> = record["linked_paths"]
         .as_array()
         .ok_or("missing Cargo library search paths")?
@@ -363,6 +362,11 @@ fn cargo_build(root: &Path, messages: &Path) -> Result<PathBuf, String> {
         .filter_map(|p| p.as_str())
         .map(|p| p.strip_prefix("native=").unwrap_or(p))
         .collect();
+    let build = search
+        .first()
+        .and_then(|lib| Path::new(lib).parent())
+        .ok_or("missing Cargo library search paths")?
+        .to_path_buf();
     let libraries: Vec<_> = record["linked_libs"]
         .as_array()
         .ok_or("missing Cargo libraries")?
@@ -370,7 +374,7 @@ fn cargo_build(root: &Path, messages: &Path) -> Result<PathBuf, String> {
         .filter_map(|l| l.as_str()?.strip_prefix("static="))
         .collect();
     let mut expected: Vec<_> = native_link::libraries(&build).collect();
-    if native_link::find_clang_rt_path().is_some() {
+    if native_link::find_clang_rt_path(&native_link::Compiler::usr_bin_cc()).is_some() {
         expected.push("clang_rt.osx");
     }
     if libraries != expected {
@@ -386,7 +390,7 @@ fn cargo_build(root: &Path, messages: &Path) -> Result<PathBuf, String> {
                 .ok_or_else(|| format!("cannot resolve Cargo archive {name}"))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    if let Some(runtime) = native_link::find_clang_rt_path() {
+    if let Some(runtime) = native_link::find_clang_rt_path(&native_link::Compiler::usr_bin_cc()) {
         if archives.last() != Some(&Path::new(&runtime).join("libclang_rt.osx.a")) {
             return Err("Cargo compiler runtime differs from native canary".into());
         }

@@ -52,20 +52,68 @@ fn mlx_c_key(mlx_c_root: &Path) -> String {
     format!("{hash:016x}")[..12].to_owned()
 }
 
+/// Reads a `0`/`1` switch, treating unset or empty as off and rejecting anything else.
+fn env_flag(name: &str) -> bool {
+    println!("cargo:rerun-if-env-changed={name}");
+    match env::var_os(name) {
+        None => false,
+        Some(value) => match value.to_str() {
+            Some("" | "0") => false,
+            Some("1") => true,
+            _ => panic!("{name} must be 0 or 1: {}", value.to_string_lossy()),
+        },
+    }
+}
+
+/// The CMake build type for MLX and mlx-c: `MLX_SYS_BUILD_TYPE`, or Release.
+///
+/// The build script's own profile does not decide it, so dev-profile builds still get an
+/// optimized MLX.
+fn build_type() -> &'static str {
+    const BUILD_TYPES: [&str; 4] = ["Release", "Debug", "RelWithDebInfo", "MinSizeRel"];
+    println!("cargo:rerun-if-env-changed=MLX_SYS_BUILD_TYPE");
+    let Some(value) = env::var_os("MLX_SYS_BUILD_TYPE").filter(|value| !value.is_empty()) else {
+        return BUILD_TYPES[0];
+    };
+    value
+        .to_str()
+        .and_then(|value| {
+            BUILD_TYPES
+                .into_iter()
+                .find(|build_type| build_type.eq_ignore_ascii_case(value))
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "MLX_SYS_BUILD_TYPE must be one of {}: {}",
+                BUILD_TYPES.join(", "),
+                value.to_string_lossy()
+            )
+        })
+}
+
+/// Selects the directory MLX writes `mlx.metallib` to and compiles in as its fallback path.
+///
+/// `MLX_RS_METAL_PATH` is used verbatim. `MLX_SYS_SHARED_METALLIB=1` keeps the shared
+/// `~/.mlx/lib/<key>-…` cache. Otherwise the library stays inside this build's native tree,
+/// so concurrent and sandboxed builds never write outside Cargo's directories.
 #[cfg(feature = "metal")]
-fn configure_metallib(config: &mut Config, mlx_c_root: &Path) {
+fn configure_metallib(config: &mut Config, mlx_c_root: &Path, native_out: &Path) {
     let hook = Path::new("metallib.cmake")
         .canonicalize()
         .expect("Unable to locate the metallib configuration");
     config.define("CMAKE_PROJECT_mlx_INCLUDE", hook);
-    if let Some(path) = env::var_os("MLX_RS_METAL_PATH") {
+    if let Some(path) = env::var_os("MLX_RS_METAL_PATH").filter(|path| !path.is_empty()) {
         config.define("MLX_RS_METAL_BASE", "");
         config.define("MLX_METAL_PATH", path);
         return;
     }
+    if !env_flag("MLX_SYS_SHARED_METALLIB") {
+        config.define("MLX_RS_METAL_BASE", "");
+        config.define("MLX_METAL_PATH", native_out.join("metallib"));
+        return;
+    }
 
-    let home =
-        env::var_os("HOME").expect("HOME must be set when MLX_RS_METAL_PATH is not provided");
+    let home = env::var_os("HOME").expect("HOME must be set for MLX_SYS_SHARED_METALLIB");
     // A JIT metallib cannot supply the kernels needed by a non-JIT build.
     let key = if cfg!(feature = "metal-jit") {
         format!("{}-jit", mlx_c_key(mlx_c_root))
@@ -85,7 +133,24 @@ fn system_sdk_enabled() -> bool {
 }
 
 fn native_out_dir(prebuilt: bool) -> PathBuf {
-    let mut out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let mut out = match env::var_os("MLX_SYS_BUILD_DIR").filter(|dir| !dir.is_empty()) {
+        Some(dir) => {
+            assert!(
+                Path::new(&dir).is_absolute(),
+                "MLX_SYS_BUILD_DIR must be an absolute path: {}",
+                Path::new(&dir).display()
+            );
+            // Keyed by MLX's build type rather than Cargo's profile, which no longer selects it.
+            let mut name = vec![build_type().to_ascii_lowercase()];
+            name.extend(cfg!(feature = "accelerate").then(|| "accelerate".to_owned()));
+            name.extend(cfg!(feature = "metal").then(|| "metal".to_owned()));
+            name.extend(cfg!(feature = "metal-jit").then(|| "jit".to_owned()));
+            PathBuf::from(dir)
+                .join(env::var("TARGET").unwrap())
+                .join(name.join("-"))
+        }
+        None => PathBuf::from(env::var_os("OUT_DIR").unwrap()),
+    };
     if prebuilt {
         out = out.join("prebuilt");
     }
@@ -128,7 +193,7 @@ fn xcode_path(command: &mut Command, missing: &str) -> Result<String, String> {
     Ok(path)
 }
 
-fn configure_macos(config: &mut Config, prebuilt: bool) -> Result<(), String> {
+fn configure_macos(config: &mut Config, prebuilt: bool) -> Result<native_link::Compiler, String> {
     println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
     let developer = xcode_path(
         Command::new("/usr/bin/xcode-select")
@@ -165,7 +230,7 @@ fn configure_macos(config: &mut Config, prebuilt: bool) -> Result<(), String> {
     let mut paths = vec![PathBuf::from("/usr/bin")];
     paths.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
     config.env("PATH", env::join_paths(paths).map_err(|e| e.to_string())?);
-    config.env("DEVELOPER_DIR", developer);
+    config.env("DEVELOPER_DIR", &developer);
     config.env("SDKROOT", &sdk);
     if Path::new(&sdk).join("SDKSettings.json").is_file() {
         println!("cargo:rerun-if-changed={sdk}/SDKSettings.json");
@@ -197,11 +262,14 @@ fn configure_macos(config: &mut Config, prebuilt: bool) -> Result<(), String> {
     // CMake owns the SDK and deployment target; cc's defaults come from Nix.
     config.no_default_flags(true);
     let mut c = cc::Build::new();
-    c.compiler(cc);
+    c.compiler(&cc);
     let mut cpp = cc::Build::new();
     cpp.compiler(cxx);
     config.init_c_cfg(c).init_cxx_cfg(cpp);
-    Ok(())
+    Ok(native_link::Compiler {
+        path: PathBuf::from(cc),
+        developer_dir: Some(PathBuf::from(developer)),
+    })
 }
 
 fn build_and_link_mlx_c() {
@@ -223,46 +291,54 @@ fn build_and_link_mlx_c() {
         );
     }
     let mlx_c_root = Path::new("src/mlx-c");
+    let native_out = native_out_dir(prebuilt.is_some());
     let mut config = Config::new(mlx_c_root);
     config.very_verbose(true);
-    config.out_dir(native_out_dir(prebuilt.is_some()));
+    config.out_dir(&native_out);
     config.define("CMAKE_INSTALL_PREFIX", ".");
     config.define("CMAKE_EXPORT_COMPILE_COMMANDS", "ON");
 
     // Use Xcode's clang to ensure compatibility with the macOS SDK
     config.define("CMAKE_C_COMPILER", "/usr/bin/cc");
     config.define("CMAKE_CXX_COMPILER", "/usr/bin/c++");
+    // The /usr/bin shim follows DEVELOPER_DIR and xcode-select, as CMake's compiler does.
+    let mut compiler = native_link::Compiler::usr_bin_cc();
     if system_sdk_enabled() {
-        if let Err(error) = configure_macos(&mut config, prebuilt.is_some()) {
-            eprintln!("mlx-sys: cannot configure the system SDK: {error}");
-            std::process::exit(1);
+        match configure_macos(&mut config, prebuilt.is_some()) {
+            Ok(system) => compiler = system,
+            Err(error) => {
+                eprintln!("mlx-sys: cannot configure the system SDK: {error}");
+                std::process::exit(1);
+            }
         }
     }
 
-    #[cfg(debug_assertions)]
-    {
-        config.define("CMAKE_BUILD_TYPE", "Debug");
-    }
-
-    #[cfg(not(debug_assertions))]
-    {
-        config.define("CMAKE_BUILD_TYPE", "Release");
-    }
+    config.profile(build_type());
 
     if let Some(prefix) = prebuilt {
-        link_prebuilt_mlx(config, Path::new(&prefix), mlx_c_root);
+        let prefix = resolve_prebuilt_prefix(Path::new(&prefix));
+        link_prebuilt_mlx(config, &prefix, mlx_c_root, &compiler);
         return;
     }
 
     config.define("MLX_BUILD_METAL", "OFF");
     config.define("MLX_BUILD_ACCELERATE", "OFF");
+    // MLX turns ccache on whenever it is installed, writing outside Cargo's directories.
+    config.define(
+        "MLX_USE_CCACHE",
+        if env_flag("MLX_SYS_CCACHE") {
+            "ON"
+        } else {
+            "OFF"
+        },
+    );
 
     #[cfg(feature = "metal")]
     {
         config.define("MLX_BUILD_METAL", "ON");
         #[cfg(feature = "metal-jit")]
         config.define("MLX_METAL_JIT", "ON");
-        configure_metallib(&mut config, mlx_c_root);
+        configure_metallib(&mut config, mlx_c_root, &native_out);
     }
 
     #[cfg(feature = "accelerate")]
@@ -308,6 +384,7 @@ fn build_and_link_mlx_c() {
                 metallib.display()
             );
         }
+        println!("cargo::metadata=metallib={}", metallib.display());
     }
 
     #[cfg(feature = "accelerate")]
@@ -318,8 +395,13 @@ fn build_and_link_mlx_c() {
     // Link against Xcode's clang runtime for ___isPlatformVersionAtLeast symbol
     // This is needed on macOS 26+ where the bundled LLVM runtime may be outdated
     // See: https://github.com/conda-forge/llvmdev-feedstock/issues/244
-    if let Some(clang_rt_path) = native_link::find_clang_rt_path() {
-        println!("cargo:rustc-link-search={}", clang_rt_path);
+    link_clang_rt(&compiler);
+}
+
+/// Links the clang runtime of the compiler that built the native code, when it has one.
+fn link_clang_rt(compiler: &native_link::Compiler) {
+    if let Some(clang_rt_path) = native_link::find_clang_rt_path(compiler) {
+        println!("cargo:rustc-link-search={}", clang_rt_path.display());
         println!("cargo:rustc-link-lib=static=clang_rt.osx");
     }
 }
@@ -357,7 +439,12 @@ fn pinned_mlx_version(mlx_c_root: &Path) -> Option<String> {
     })
 }
 
-fn link_prebuilt_mlx(mut config: Config, prefix: &Path, mlx_c_root: &Path) {
+fn link_prebuilt_mlx(
+    mut config: Config,
+    prefix: &Path,
+    mlx_c_root: &Path,
+    compiler: &native_link::Compiler,
+) {
     let resolved = prefix.canonicalize().unwrap_or_else(|error| {
         panic!(
             "MLX_SYS_PREBUILT: cannot resolve {}: {error}",
@@ -406,10 +493,6 @@ fn link_prebuilt_mlx(mut config: Config, prefix: &Path, mlx_c_root: &Path) {
             println!("cargo:rerun-if-changed={}", path.display());
         }
     }
-    println!(
-        "cargo:rerun-if-changed={}",
-        mlx_c_root.join("CMakeLists.txt").display()
-    );
     let prefix = resolved;
     let lib_dir = prefix.join("lib");
     let cmake_dir = prefix.join("share/cmake/MLX");
@@ -431,6 +514,10 @@ fn link_prebuilt_mlx(mut config: Config, prefix: &Path, mlx_c_root: &Path) {
     println!("cargo::metadata=version={version}");
     // Dependents must add their own rpath for the wheel's @rpath/libmlx.dylib.
     println!("cargo::metadata=lib_dir={}", lib_dir.display());
+    println!(
+        "cargo::metadata=metallib={}",
+        lib_dir.join("mlx.metallib").display()
+    );
 
     println!("cargo:rustc-link-search=native={}/build/lib", dst.display());
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
@@ -439,9 +526,51 @@ fn link_prebuilt_mlx(mut config: Config, prefix: &Path, mlx_c_root: &Path) {
     println!("cargo:rustc-link-lib=c++");
     println!("cargo:rustc-link-lib=dylib=objc");
     println!("cargo:rustc-link-lib=framework=Foundation");
-    if let Some(clang_rt_path) = native_link::find_clang_rt_path() {
-        println!("cargo:rustc-link-search={}", clang_rt_path);
-        println!("cargo:rustc-link-lib=static=clang_rt.osx");
+    link_clang_rt(compiler);
+}
+
+/// Returns the MLX prefix `MLX_SYS_PREBUILT` names.
+///
+/// A Python virtual environment's root (the directory holding `pyvenv.cfg`) stands for the
+/// `mlx` package in its `lib/python3.*/site-packages`, so the setting survives a Python upgrade
+/// that renames that directory. With several Python versions installed, the newest one with an
+/// `mlx` package wins.
+fn resolve_prebuilt_prefix(prefix: &Path) -> PathBuf {
+    let config = prefix.join("pyvenv.cfg");
+    if !config.is_file() {
+        return prefix.to_owned();
+    }
+    // A recreated or upgraded environment rewrites pyvenv.cfg.
+    println!("cargo:rerun-if-changed={}", config.display());
+    let lib = prefix.join("lib");
+    let entries = fs::read_dir(&lib)
+        .unwrap_or_else(|error| panic!("MLX_SYS_PREBUILT: cannot list {}: {error}", lib.display()));
+    let mut packages: Vec<(Vec<u64>, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let version = name
+                .strip_prefix("python")?
+                .split('.')
+                .map(str::parse)
+                .collect::<Result<Vec<u64>, _>>()
+                .ok()?;
+            let package = entry.path().join("site-packages").join("mlx");
+            package
+                .join("lib")
+                .join("libmlx.dylib")
+                .is_file()
+                .then_some((version, package))
+        })
+        .collect();
+    packages.sort();
+    match packages.pop() {
+        Some((_, package)) => package,
+        None => panic!(
+            "MLX_SYS_PREBUILT: the virtual environment {} has no lib/python3.*/site-packages/mlx \
+             with lib/libmlx.dylib",
+            prefix.display()
+        ),
     }
 }
 
@@ -455,12 +584,28 @@ fn prebuilt_version(cmake_dir: &Path) -> Option<String> {
 
 fn main() {
     println!("cargo:rerun-if-env-changed=MLX_RS_METAL_PATH");
+    println!("cargo:rerun-if-env-changed=MLX_SYS_BUILD_DIR");
+    println!("cargo:rerun-if-env-changed=MLX_SYS_SHARED_METALLIB");
+    println!("cargo:rerun-if-env-changed=MLX_SYS_CCACHE");
+    // Selects the compiler behind /usr/bin/cc and the clang runtime linked with it.
+    println!("cargo:rerun-if-env-changed=DEVELOPER_DIR");
     println!("cargo:rerun-if-changed=native-libraries.txt");
     println!("cargo:rerun-if-changed=metallib.cmake");
     println!("cargo:rerun-if-changed=src/native_link.rs");
+    println!("cargo:rerun-if-changed=src/bindgen_config.rs");
+    let mlx_c_root = PathBuf::from("src/mlx-c");
+    // Both build modes compile mlx-c: its CMakeLists.txt pins MLX, and Cargo scans the
+    // mlx/c directory recursively, covering the sources, private headers and added files.
+    println!(
+        "cargo:rerun-if-changed={}",
+        mlx_c_root.join("CMakeLists.txt").display()
+    );
+    println!(
+        "cargo:rerun-if-changed={}",
+        mlx_c_root.join("mlx").join("c").display()
+    );
     build_and_link_mlx_c();
 
-    let mlx_c_root = PathBuf::from("src/mlx-c");
     let headers =
         bindgen_config::discover_headers(&mlx_c_root).expect("Unable to discover headers");
     for header in &headers {
