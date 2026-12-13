@@ -2,8 +2,7 @@
 
 ## Unreleased
 
-Changes on the `mtplx/0.34-fixes` branch of pittengermdp/mlx-rs, which stays on MLX 0.32.2 and
-mlx-c v0.7.0.
+Changes merged from the `mtplx/0.34-fixes` line of pittengermdp/mlx-rs.
 
 Added
 

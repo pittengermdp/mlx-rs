@@ -172,7 +172,7 @@ MLX_SYS_PREBUILT = "/path/to/venv"
 
 Use the MLX version mlx-c pins, named above. A different or unreadable version
 stops the build. The `mlx-metal` wheel is a zip archive with this prefix under
-`mlx/`. CI uses `mlx_metal-0.32.2-py3-none-macosx_26_0_arm64.whl`.
+`mlx/`. CI uses `mlx_metal-0.32.4-py3-none-macosx_26_0_arm64.whl`.
 Its `libmlx.dylib` requires macOS 26.2 or newer, despite the `26_0` tag.
 For older macOS, choose the matching `macosx_14_0` or `macosx_15_0` wheel of the
 same MLX version and check its library's minimum OS version.
@@ -245,7 +245,7 @@ timestamps are preserved, run `cargo clean -p mlx-sys` before rebuilding.
 
 ## Functions beyond mlx-c
 
-`src/extras` holds C functions that `mlx-sys` adds for MLX state mlx-c v0.7.0 does not expose.
+`src/extras` holds C functions that `mlx-sys` adds for MLX state mlx-c does not expose.
 A `CMAKE_PROJECT_mlx.data_INCLUDE` hook (`extras.cmake`) appends them to mlx-c's `mlxc` library,
 so they build with mlx-c's compiler, flags and MLX headers and land in `libmlxc` in source and
 prebuilt builds alike; bindgen reads `src/extras/mlx_sys_extras.h` with mlx-c's headers. They

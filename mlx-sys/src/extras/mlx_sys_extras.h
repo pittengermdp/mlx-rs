@@ -1,6 +1,6 @@
 /*
- * Functions mlx-sys adds next to mlx-c, for MLX state that mlx-c v0.7.0 does
- * not expose. They are compiled by mlx-sys's build script against the MLX
+ * Functions mlx-sys adds next to mlx-c, for MLX state that mlx-c does not
+ * expose. They are compiled by mlx-sys's build script against the MLX
  * headers of the MLX being linked, use only MLX's inline accessors and
  * functions libmlx exports, and follow mlx-c's conventions: they return 0 on
  * success, and on failure report through mlx-c's error handler and return 1.

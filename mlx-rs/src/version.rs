@@ -7,7 +7,7 @@ use crate::{
     utils::SUCCESS,
 };
 
-/// Returns the version of the MLX library this program runs, such as `"0.32.2"`.
+/// Returns the version of the MLX library this program runs, such as `"0.32.4"`.
 ///
 /// With a prebuilt MLX (`MLX_SYS_PREBUILT`) this is the version of the `libmlx.dylib` loaded
 /// at run time. This is Python's `mx.__version__`.
@@ -65,7 +65,7 @@ mod tests {
             .map(|part| part.parse().unwrap())
             .collect();
         assert_eq!(numbers.len(), 3, "{version}");
-        // mlx-sys builds MLX 0.32.2 from source and refuses other prebuilt versions.
-        assert_eq!(numbers, [0, 32, 2], "{version}");
+        // mlx-sys builds MLX 0.32.4 from source and refuses other prebuilt versions.
+        assert_eq!(numbers, [0, 32, 4], "{version}");
     }
 }
