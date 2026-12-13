@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Generate the bindings for Rust 1.88, the workspace MSRV, instead of 1.73: `extern` blocks
+  become `unsafe extern`, as edition 2024 requires, and the layout tests become compile-time
+  assertions. Function and type declarations are unchanged
+
 - Build against an installed MLX with `MLX_SYS_PREBUILT`, set to its prefix: mlx-c is built
   against that MLX and linked to its `libmlx.dylib`, so a machine without Xcode's Metal compiler
   can build. The prefix's `lib/` is published as `DEP_MLX_LIB_DIR`, for dependents' rpath
