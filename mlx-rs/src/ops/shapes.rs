@@ -79,6 +79,64 @@ impl Array {
         }
     }
 
+    /// Shift elements by `shift` positions along selected axes, wrapping them around.
+    ///
+    /// `Axes::All` rolls the flattened array and restores its shape. `Axes::Axis` and
+    /// `Axes::Axes` roll every selected axis by the same `shift`; an empty axis list is an
+    /// identity. A negative `shift` rolls toward the start. To roll axes by different amounts,
+    /// chain calls, which is what MLX does internally.
+    ///
+    /// ```rust
+    /// use mlx_rs::{Array, Axes};
+    ///
+    /// let rolled = Array::from_slice(&[0, 1, 2, 3, 4], &[5]).roll(2, Axes::All).unwrap();
+    /// assert_eq!(rolled.as_slice::<i32>(), &[3, 4, 0, 1, 2]);
+    /// ```
+    pub fn roll(&self, shift: i32, axes: Axes) -> Result<Array> {
+        let stream = Stream::thread_local_or_default();
+        let shift = [shift];
+        match axes {
+            Axes::All => Array::try_from_op(|res| unsafe {
+                mlx_sys::mlx_roll(
+                    res,
+                    self.as_ptr(),
+                    shift.as_ptr(),
+                    1,
+                    stream.as_ref().as_ptr(),
+                )
+            }),
+            Axes::Axis(axis) => Array::try_from_op(|res| unsafe {
+                mlx_sys::mlx_roll_axis(
+                    res,
+                    self.as_ptr(),
+                    shift.as_ptr(),
+                    1,
+                    axis,
+                    stream.as_ref().as_ptr(),
+                )
+            }),
+            Axes::Axes(axes) => {
+                let shifts = vec![shift[0]; axes.len()];
+                let (shifts_ptr, axes_ptr) = if axes.is_empty() {
+                    (EMPTY_AXES_DUMMY.as_ptr(), EMPTY_AXES_DUMMY.as_ptr())
+                } else {
+                    (shifts.as_ptr(), axes.as_ptr())
+                };
+                Array::try_from_op(|res| unsafe {
+                    mlx_sys::mlx_roll_axes(
+                        res,
+                        self.as_ptr(),
+                        shifts_ptr,
+                        shifts.len(),
+                        axes_ptr,
+                        axes.len(),
+                        stream.as_ref().as_ptr(),
+                    )
+                })
+            }
+        }
+    }
+
     /// Split an array along `axis` and squeeze that axis from every output.
     ///
     /// A zero-length selected axis returns an empty vector.
@@ -1486,6 +1544,27 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn roll_wraps_flattened_and_per_axis() {
+        let a = Array::from_iter(0..6, &[2, 3]);
+        assert_eq!(
+            a.roll(1, Axes::All).unwrap().as_slice::<i32>(),
+            &[5, 0, 1, 2, 3, 4]
+        );
+        let along_last = a.roll(-1, Axes::Axis(-1)).unwrap();
+        assert_eq!(along_last.shape(), &[2, 3]);
+        assert_eq!(along_last.as_slice::<i32>(), &[1, 2, 0, 4, 5, 3]);
+        assert_eq!(
+            a.roll(1, Axes::Axes(vec![0, 1])).unwrap().as_slice::<i32>(),
+            &[5, 3, 4, 2, 0, 1]
+        );
+        assert_eq!(
+            a.roll(4, Axes::Axes(vec![])).unwrap().as_slice::<i32>(),
+            a.as_slice::<i32>()
+        );
+        assert!(a.roll(1, Axes::Axis(2)).is_err());
+    }
 
     #[test]
     fn test_squeeze() {
